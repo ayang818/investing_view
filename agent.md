@@ -7,6 +7,7 @@
 「股息簿」是一个本地运行的 A 股 + 港股持仓年度股息计算器：
 
 - 录入方式：上传 / 拖拽 / 粘贴持仓截图（本地 OCR 识别，核对后导入）或手动搜索股票录入。
+- 多账户（钱包）：可新建多个账户分别保存持仓与税率假设（如 A 股账户、港股通、香港券商）；顶部账户栏可切换单账户，或选择「全部账户」查看跨账户聚合汇总（汇总卡片、账户总览卡片、分账户持仓分组、跨账户合并的股息构成）。
 - 计算口径：近 12 个月已实施现金分红（TTM）× 持股数，折算为人民币；默认扣除红利税（A 股 10%、港股通 20%，可在页面「税负假设」中切换），默认展示税后口径。
 - 展示：汇总卡片（税后年度股息、税前、预估红利税、综合税负、税后组合股息率、总市值、月均税后股息）、持仓明细（含单股市值、成本、TTM 每股分红、税后股息率、税后年度股息，可展开明细）、年度股息构成图、历年股息图。
 - 桌面 App：原生窗口（pywebview + Edge WebView2），自动启动本机 HTTP 服务，关闭窗口自动停止服务。
@@ -53,12 +54,13 @@ python desktop.py
 - 快捷方式：桌面 `股息簿.lnk`、开始菜单 `股息簿.lnk`，指向安装目录的 exe。
 
 ### 浏览器开发模式
-数据在该浏览器访问 `http://127.0.0.1:8000` 的 localStorage 里，与桌面版独立。两边可通过页脚「导出持仓备份 / 导入备份」迁移（JSON：`{app, version, exportedAt, holdings, tax}`）。
+数据在该浏览器访问 `http://127.0.0.1:8000` 的 localStorage 里，与桌面版独立。两边可通过页脚「导出持仓备份 / 导入备份」迁移（新版 JSON：`{app, version: 2, exportedAt, activeWalletId, wallets: [{id, name, holdings, tax}], holdings, tax}`，其中顶层 `holdings`/`tax` 为兼容旧版的当前账户镜像；导入同时兼容旧版 v1 备份）。
 
 ### localStorage 键名与结构（`static/app.js` 顶部）
-- `dividend_holdings_v1`：`[{ code: "600519" | "00700", shares: 100, cost: 1420 | null }, ...]`
-- `dividend_tax_v1`：`{ a: 0.10, hk: 0.20 }`（小数；A 股可选 0 / 0.10 / 0.20；港股可选 0 / 0.20）
+- `dividend_wallets_v1`：`{ version: 1, activeId: "all" | "<walletId>", wallets: [{ id, name, holdings: [{ code, shares, cost }], tax: { a, hk } }] }`（多账户主存储；首次启动若不存在，会从旧键 `dividend_holdings_v1` + `dividend_tax_v1` 自动迁移为「默认账户」，旧键保留不删）
+- `dividend_holdings_v1` / `dividend_tax_v1`：旧版单钱包数据，仅用于迁移兼容，不再写入
 - `dividend_universe_v2`：股票列表缓存（带日期，当天有效）
+- 税率：小数；A 股可选 0 / 0.10 / 0.20；港股可选 0 / 0.20；每个账户独立保存。
 
 ### 更新 App 时的数据安全规则
 1. **不要删除或清空 `%LOCALAPPDATA%\DividendLedger\webview`**；重装/更新只覆盖 `Programs\DividendLedger`，用户数据会自动保留。
@@ -117,13 +119,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 识别依赖截图版式；改动解析逻辑后务必用这两张图及真实截图回归。
 
 ### 前端（`static/app.js`）
-- 计算全在前端：`calcPortfolio()` 产出 `rows / totals / yearTotals / composition`；行数据含 `grossCny、taxCny、netCny、mvNative、mvCny、netYield、grossYield、costYieldNet、annualMap` 等。
+- 计算全在前端：`calcPortfolio()` 按当前视图（`activeWalletId === 'all'` 聚合全部账户，或单个账户）产出 `rows / totals / walletStats / walletGroups / yearTotals / composition`；行数据含 `key（walletId:code）、walletId、walletName、grossCny、taxCny、netCny、mvNative、mvCny、netYield、grossYield、costYieldNet、annualMap` 等。`expanded` 用 `key`，编辑/删除持仓通过 `data-wallet` + `data-code` 定位账户。
+- 聚合视图下：汇总卡片为全部账户合计；`账户总览` 卡片展示每个账户的税后年度股息、市值、占比并可点击下钻；持仓明细按账户分组并显示分组小计；股息构成按股票代码跨账户合并；同一只股票可同时存在于多个账户。
 - 主口径为税后人民币：汇总、构成图、历年图、明细合计全部用税后；表格内单只股票金额用本币（¥ / HK$），港股同时给折合人民币。
 - 「持仓市值」列：`fmtMarketValue(value, currency)` 在 ≥1 万时显示「x.xx 万」，否则精确到分；港股副行显示人民币折算；展开明细显示精确本币金额与人民币折算。
 - 表格为 8 列（股票 / 持股数 / 现价·成本 / 持仓市值 / 近12月每股分红 / 税后股息率 / 年度股息（税后）/ 操作），桌面端列宽按 800px 内容宽度调过，调整列或文案时注意 1280px 宽度下不能溢出；≤800px 自动切换为卡片布局。
 - 表格内持股数、成本价均可直接编辑（`data-field="shares"` / `data-field="cost"`，`handleChange` 处理）；成本输入框不要削弱虚线可编辑提示。
 - OCR 预览的股票下拉通过全局 `input`/`focusin`/`mousedown`/`keydown` 委托处理，改选择器时注意 `closeOcrMenus()` 在点击外部时关闭。
-- 导出/导入：`exportData()` 用 Blob + `<a download>`；桌面版由 pywebview 弹「另存为」保存。`handleImportFile()` 读取 JSON，校验/规范化代码、去重，替换当前持仓与税率（不弹 `confirm`，通过 toast 提示结果）。
+- 导出/导入：`exportData()` 用 Blob + `<a download>`；桌面版由 pywebview 弹「另存为」保存。`handleImportFile()` 读取 JSON，兼容多账户 v2 与旧版 v1 备份，校验/规范化代码、账户内去重，替换全部账户与税率（不弹 `confirm`，通过 toast 提示结果）。
 
 ### 桌面壳（`desktop.py`）
 - 仅 Windows；依赖 Edge WebView2 Runtime（Win10/11 通常自带）。
@@ -191,3 +194,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 本机使用专用 SSH key：`C:\Users\10042\.ssh\id_ed25519_investing_view`（公钥已添加到 GitHub 账号 `ayang818`）。
 - 本仓库的 `git config core.sshCommand` 已指向该 key；如在新机器/新 Agent 环境克隆，请使用有仓库写权限的 SSH key 或 PAT，不要把任何 token/key 写入仓库文件。
 - 只提交源码、文档、图标、安装脚本；**不要提交** `%LOCALAPPDATA%\DividendLedger` 下的用户数据、`build/`、`dist/`、截图临时文件或日志。
+- **SSH key 只能推送 Git 源码和标签，不能创建 GitHub Release 或上传 Release 资产**。发布 Release 需要 GitHub 网页登录态、`gh` 登录态或有 `repo` 权限的 PAT；v1.0.0 的 Release 与 `DividendLedger-Setup-1.0.0.exe` 已通过浏览器网页发布完成。
