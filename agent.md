@@ -28,7 +28,7 @@
 | `.github/workflows/build-android.yml` | Android 自动构建流水线：同步 Python 源 → Gradle 构建 release APK → 上传 `DividendLedger-Android` artifact；推送 `v*` 标签时自动创建/更新 GitHub Release 并上传 `DividendLedger-<版本>-android.apk`。 |
 | `build_app.ps1` | Windows 一键打包（PyInstaller onedir）并可 `-Install` 安装到本机 + 创建桌面/开始菜单快捷方式。 |
 | `build_mac.sh` | macOS 一键打包脚本（仅能在 macOS 上运行）：生成 `dist/DividendLedger.app`、ad-hoc 签名与 `dist/release/DividendLedger-<版本>-macOS-<arch>.dmg`。 |
-| `.github/workflows/build-desktop.yml` | GitHub Actions 双平台构建流水线（`build-windows` 生成 Inno Setup 安装包、`build-macos` 生成 DMG）；推送到 `main` 且命中 paths、`v*` 标签、`workflow_dispatch` 均可触发，分别上传 `DividendLedger-Windows` / `DividendLedger-macOS` artifact。 |
+| `.github/workflows/build-desktop.yml` | GitHub Actions 桌面端流水线：`prepare` 统一计算版本号与发布标签 → `build-windows` 生成 Inno Setup 安装包、`build-macos` 生成 DMG，分别上传 `DividendLedger-Windows` / `DividendLedger-macOS` artifact → `publish-release` 在 `v*` 标签或手动 `release_tag` 时把 exe + dmg 上传到同一 GitHub Release → `record-status` 把结果写入 `ci-status` 分支的 `desktop-ci-<run_id>.json`。推送到 `main` 命中 paths 触发构建但不发布。 |
 | `packaging/make_icon.py` | 用 Pillow 生成 `assets/app.ico`、`assets/app.icns`、`assets/app-icon.png`、`assets/app-preview.png` 以及 Android `mipmap-*/ic_launcher.png`。 |
 | `requirements.txt` | OCR + 桌面版运行/打包依赖。 |
 | `build/`、`dist/`、`__pycache__/` | 构建产物/缓存，不要手改，可由 `build_app.ps1` 重新生成。 |
@@ -108,8 +108,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - **同步源码**：`android/app/src/main/python/` 下的 `server.py`、`market.py`、`static/` 是由 `android/sync_python.sh`（CI）或 `sync_python.ps1`（Windows）从仓库根目录复制生成的，**不要手改或提交**（已在 `.gitignore` 排除）。改动根目录 Python 或 `static/` 后，记得重新同步再构建。
 - **签名与数据保留**：发布签名使用仓库内 `android/app/dividendledger-release.p12`（PKCS12，别名 `dividendledger`，密码默认值见 `android/app/build.gradle`，可用 `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD` 覆盖）。**不要更换签名文件**，否则无法覆盖安装，用户的本地持仓会丢失。
 - **构建**：需要 JDK 17、Android SDK（platform 35、build-tools 35.0.0/34.0.0）、Python 3.11（Chaquopy 编译字节码用）；Gradle 使用仓库自带 Wrapper（`android/gradlew`，8.9）。CI 由 `.github/workflows/build-android.yml` 自动完成。本机 Windows 可设置 `JAVA_HOME`、`ANDROID_HOME` 后执行 `android\sync_python.ps1`，再用 `android\gradlew.bat assembleRelease -PBUILD_PYTHON=<python3.11 路径>`（本机 `py -3.11` 不在 PATH 时）构建；产物为 `android/app/build/outputs/apk/release/app-release.apk`。
-- **CI 状态**：工作流每次运行结束（成功或失败）都会把状态 JSON（`status`、`releaseTag`、`releaseOutcome` 等）推送到 `ci-status` 分支，可用 `git fetch origin ci-status` 后用 `git show origin/ci-status:android-ci-<run_id>.json` 查看，便于在没有 GitHub API 凭据时核对构建/发布结果。
-- **发版**：推送 `v*` 标签会触发 Android 流水线并自动创建/更新对应 GitHub Release，上传 `DividendLedger-<版本>-android.apk`（`RELEASE_NOTES.md` 作为发布说明）；`workflow_dispatch` 也可手动指定 `version` 与 `release_tag`。版本号通过 `-PVERSION_NAME` / `-PVERSION_CODE` 传入。
+- **CI 状态**：Android 流水线运行结束（成功或失败）会把状态 JSON 推送到 `ci-status` 分支的 `android-ci-<run_id>.json`（含 `status`、`releaseOutcome` 等）；桌面流水线 `record-status` 写入 `desktop-ci-<run_id>.json`（含 `windows`、`macos`、`publish` 结果）。可用 `git fetch origin ci-status` 后用 `git show origin/ci-status:<文件名>` 查看，便于在没有 GitHub API 凭据时核对构建/发布结果。两个流水线并发写 `ci-status` 时靠 fetch+rebase 重试合并。
+- **发版**：推送 `v*` 标签会同时触发 Android 与桌面两条流水线并自动创建/更新同一个 GitHub Release：APK 由 Android 流水线上传，Windows exe 与 macOS DMG 由桌面流水线在两端构建完成后通过 `publish-release` 作业上传（`RELEASE_NOTES.md` 作为发布说明）。`workflow_dispatch` 两条流水线均可手动指定 `version` 与 `release_tag`。Android 版本号通过 `-PVERSION_NAME` / `-PVERSION_CODE` 传入，由 `prepare`/计算步骤从标签统一解析。
 - **改动依赖/前端时**：修改根目录 `server.py`、`market.py`、`static/` 后无需改 Android 工程，同步脚本会自动带入；新增根目录 Python 模块时需同步更新 `android/sync_python.sh` 与 `sync_python.ps1` 的复制列表。
 
 ### 修改类型对应的注意事项
@@ -224,4 +224,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 本机使用专用 SSH key：`C:\Users\10042\.ssh\id_ed25519_investing_view`（公钥已添加到 GitHub 账号 `ayang818`）。
 - 本仓库的 `git config core.sshCommand` 已指向该 key；如在新机器/新 Agent 环境克隆，请使用有仓库写权限的 SSH key 或 PAT，不要把任何 token/key 写入仓库文件。
 - 只提交源码、文档、图标、安装脚本；**不要提交** `%LOCALAPPDATA%\DividendLedger` 下的用户数据、`build/`、`dist/`、截图临时文件或日志。
-- **SSH key 只能推送 Git 源码和标签，不能创建 GitHub Release 或上传 Release 资产**。发布 Release 需要 GitHub 网页登录态、`gh` 登录态或有 `repo` 权限的 PAT；v1.0.0 的 Release 与 `DividendLedger-Setup-1.0.0.exe` 已通过浏览器网页发布完成。
+- **SSH key 只能推送 Git 源码和标签，不能直接创建 GitHub Release 或上传 Release 资产**。现在由 GitHub Actions 使用 `GITHUB_TOKEN`（作业级 `permissions: contents: write`）在 `v*` 标签推送时自动创建/更新 Release 并上传三端产物；如需绕过 CI 手动补传资产，仍需 GitHub 网页登录态、`gh` 登录态或有 `repo` 权限的 PAT。

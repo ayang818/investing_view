@@ -33,11 +33,12 @@
 
 ## 下载安装（macOS）
 
-- 推送到 `main`（改动源码、`static/`、`assets/`、依赖或打包脚本时）或推送 `v*` 标签会自动触发云端构建（**Windows 安装包与 macOS DMG 一起打包**），也可以在 GitHub 仓库的 **Actions → Build Desktop Apps → Run workflow** 手动触发。
+- 推送到 `main`（改动源码、`static/`、`assets/`、依赖或打包脚本时）或推送 `v*` 标签会自动触发云端构建（**Windows 安装包与 macOS DMG 一起打包**），也可以在 GitHub 仓库的 **Actions → Build Desktop Apps → Run workflow** 手动触发（可填 `release_tag` 指定要发布到的 Release 标签）。
 - 构建完成后在运行记录的 Artifacts 中下载：
   - `DividendLedger-Windows`：内含 `DividendLedger-Setup-<版本>.exe`；
   - `DividendLedger-macOS`：内含 `DividendLedger-<版本>-macOS-arm64.dmg`。
-- Android APK 由独立流水线 **Actions → Build Android APK** 构建：推送到 `main`（命中路径）或推送 `v*` 标签自动触发；推送 `v*` 标签时自动创建/更新 GitHub Release 并上传 `DividendLedger-<版本>-android.apk`，也可以在 Artifacts 中下载 `DividendLedger-Android`。
+- Android APK 由独立流水线 **Actions → Build Android APK** 构建：推送到 `main`（命中路径）或推送 `v*` 标签自动触发；也可以在 Artifacts 中下载 `DividendLedger-Android`。
+- **推送 `v*` 标签时三端统一自动发布到同一个 GitHub Release**：Android 流水线上传 `DividendLedger-<版本>-android.apk`，桌面流水线等待 Windows / macOS 构建完成后上传 `DividendLedger-Setup-<版本>.exe` 与 `DividendLedger-<版本>-macOS-arm64.dmg`，发布说明使用仓库根目录的 `RELEASE_NOTES.md`。
 - 有 Mac 时也可在源码目录执行 `./build_mac.sh <版本>` 本地构建（见下文）。
 - 打开 DMG 后将「股息簿」拖入 Applications，**无需预装 Python**。
 - 安装包为 ad-hoc 签名、未做 Apple 公证，首次启动请在 Finder 中右键应用选择「打开」，或执行：

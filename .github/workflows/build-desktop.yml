@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号（用于安装包文件名）'
+        description: '版本号（用于安装包文件名；留空则取标签名或默认 1.1.0）'
         required: false
-        default: '1.0.0'
+        default: ''
+      release_tag:
+        description: '可选：同时发布到该 GitHub Release 标签（例如 v1.1.1）'
+        required: false
+        default: ''
   push:
     branches:
       - main
@@ -19,6 +23,7 @@ on:
       - 'build_installer.ps1'
       - 'build_mac.sh'
       - 'installer/**'
+      - 'RELEASE_NOTES.md'
       - '.github/workflows/build-desktop.yml'
     tags:
       - 'v*'
@@ -27,7 +32,46 @@ permissions:
   contents: read
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+    steps:
+      - name: 计算版本号与发布标签
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          VERSION="${INPUT_VERSION:-}"
+          if [ -z "$VERSION" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          if [ -z "$VERSION" ] && [ -n "${INPUT_RELEASE_TAG:-}" ]; then
+            VERSION="$INPUT_RELEASE_TAG"
+          fi
+          VERSION="${VERSION:-1.1.0}"
+          VERSION="${VERSION#v}"
+          TAG=""
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [ -z "$TAG" ] && [ -n "${INPUT_RELEASE_TAG:-}" ]; then
+            TAG="$INPUT_RELEASE_TAG"
+          fi
+          if [ -n "$TAG" ]; then
+            case "$TAG" in
+              v*) ;;
+              *) TAG="v${TAG}" ;;
+            esac
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "版本：${VERSION}；发布标签：${TAG:-（仅构建，不发布）}"
+
   build-windows:
+    needs: prepare
     runs-on: windows-latest
     steps:
       - name: 拉取源码
@@ -62,12 +106,10 @@ jobs:
       - name: 生成 Windows 安装程序
         shell: powershell
         env:
-          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $v = "$env:INPUT_VERSION"
-          if (-not $v -and "${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}" }
-          if (-not $v) { $v = "1.0.0" }
-          $v = $v.TrimStart('v')
+          if (-not $v) { $v = "1.1.0" }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\build_installer.ps1 -Version $v
 
       - name: 上传 Windows 安装包
@@ -77,6 +119,7 @@ jobs:
           path: dist/release/DividendLedger-Setup-*.exe
 
   build-macos:
+    needs: prepare
     # macos-latest 为 GitHub 托管的最新 Apple Silicon（arm64）运行器
     runs-on: macos-latest
     steps:
@@ -95,14 +138,9 @@ jobs:
 
       - name: 打包 macOS 应用与 DMG
         env:
-          INPUT_VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          VERSION="${INPUT_VERSION:-}"
-          if [ -z "$VERSION" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME}"
-          fi
-          VERSION="${VERSION:-1.0.0}"
-          VERSION="${VERSION#v}"
+          VERSION="${VERSION:-1.1.0}"
           chmod +x build_mac.sh
           ./build_mac.sh "$VERSION"
 
@@ -111,3 +149,80 @@ jobs:
         with:
           name: DividendLedger-macOS
           path: dist/release/*.dmg
+
+  publish-release:
+    needs: [prepare, build-windows, build-macos]
+    if: needs.prepare.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 拉取源码（用于发布说明）
+        uses: actions/checkout@v4
+
+      - name: 下载 Windows 安装包
+        uses: actions/download-artifact@v4
+        with:
+          name: DividendLedger-Windows
+          path: dist/release
+
+      - name: 下载 macOS DMG
+        uses: actions/download-artifact@v4
+        with:
+          name: DividendLedger-macOS
+          path: dist/release
+
+      - name: 校验三端发布产物
+        run: ls -lh dist/release
+
+      - name: 发布桌面端产物到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          name: 股息簿 v${{ needs.prepare.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          files: |
+            dist/release/DividendLedger-Setup-*.exe
+            dist/release/*.dmg
+          fail_on_unmatched_files: true
+          overwrite_files: true
+
+  record-status:
+    if: always()
+    needs: [prepare, build-windows, build-macos, publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 记录桌面端构建状态到 ci-status 分支
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WINDOWS_RESULT: ${{ needs.build-windows.result }}
+          MACOS_RESULT: ${{ needs.build-macos.result }}
+          PUBLISH_RESULT: ${{ needs.publish-release.result }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          WORK="$(mktemp -d)"
+          cd "$WORK"
+          git init -q
+          git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" fetch -q "https://github.com/${GITHUB_REPOSITORY}.git" ci-status:refs/remotes/origin/ci-status || true
+          if git show-ref --verify --quiet refs/remotes/origin/ci-status; then
+            git checkout -q -b ci-status refs/remotes/origin/ci-status
+          else
+            git checkout -q --orphan ci-status
+          fi
+          cat > "desktop-ci-${GITHUB_RUN_ID}.json" <<EOF
+          {"kind":"desktop","event":"${GITHUB_EVENT_NAME}","ref":"${GITHUB_REF}","sha":"${GITHUB_SHA}","version":"${VERSION}","windows":"${WINDOWS_RESULT}","macos":"${MACOS_RESULT}","publish":"${PUBLISH_RESULT}","releaseTag":"${RELEASE_TAG}","time":"$(date -u +%FT%TZ)"}
+          EOF
+          git add "desktop-ci-${GITHUB_RUN_ID}.json"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "ci: desktop build ${GITHUB_RUN_ID}" || exit 0
+          for i in 1 2 3 4; do
+            if git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" push -q "https://github.com/${GITHUB_REPOSITORY}.git" ci-status; then
+              exit 0
+            fi
+            sleep 3
+            git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" fetch -q "https://github.com/${GITHUB_REPOSITORY}.git" ci-status:refs/remotes/origin/ci-status || true
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" rebase -q refs/remotes/origin/ci-status || git rebase --abort || true
+          done
