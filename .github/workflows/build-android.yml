@@ -55,10 +55,8 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" "platform-tools"
 
-      - name: 安装 Gradle 8.9
+      - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
 
       - name: 同步 Python 服务与静态资源
         run: bash android/sync_python.sh
@@ -83,7 +81,9 @@ jobs:
 
       - name: 构建 Android Release APK
         run: |
-          gradle -p android assembleRelease --no-daemon \
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleRelease --no-daemon \
             -PVERSION_NAME="$VERSION" \
             -PVERSION_CODE="$VERSION_CODE"
 
@@ -101,6 +101,7 @@ jobs:
           path: dist/release/DividendLedger-*-android.apk
 
       - name: 发布到 GitHub Release
+        id: release
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
@@ -109,3 +110,35 @@ jobs:
           body_path: RELEASE_NOTES.md
           files: dist/release/DividendLedger-${{ env.VERSION }}-android.apk
           fail_on_unmatched_files: true
+
+      - name: 记录构建状态到 ci-status 分支
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+        run: |
+          AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          WORK="$(mktemp -d)"
+          cd "$WORK"
+          git init -q
+          git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" fetch -q "https://github.com/${GITHUB_REPOSITORY}.git" ci-status:refs/remotes/origin/ci-status || true
+          if git show-ref --verify --quiet refs/remotes/origin/ci-status; then
+            git checkout -q -b ci-status refs/remotes/origin/ci-status
+          else
+            git checkout -q --orphan ci-status
+          fi
+          cat > "android-ci-${GITHUB_RUN_ID}.json" <<EOF
+          {"status":"${JOB_STATUS}","event":"${GITHUB_EVENT_NAME}","ref":"${GITHUB_REF}","sha":"${GITHUB_SHA}","version":"${VERSION}","releaseTag":"${RELEASE_TAG}","releaseOutcome":"${RELEASE_OUTCOME}","time":"$(date -u +%FT%TZ)"}
+          EOF
+          git add "android-ci-${GITHUB_RUN_ID}.json"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "ci: android build ${GITHUB_RUN_ID} (${JOB_STATUS})" || exit 0
+          for i in 1 2 3 4; do
+            if git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" push -q "https://github.com/${GITHUB_REPOSITORY}.git" ci-status; then
+              exit 0
+            fi
+            sleep 3
+            git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" fetch -q "https://github.com/${GITHUB_REPOSITORY}.git" ci-status:refs/remotes/origin/ci-status || true
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" rebase -q refs/remotes/origin/ci-status || git rebase --abort || true
+          done

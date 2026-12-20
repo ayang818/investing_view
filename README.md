@@ -77,10 +77,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_installer.ps1 -Versi
 python -m pip install -r requirements.txt
 ./build_mac.sh 1.0.0
 
-# Android APK 构建（需要 JDK 17、Android SDK、Gradle 8.9、Python 3.11）
+# Android APK 构建（需要 JDK 17、Android SDK、Python 3.11；使用仓库自带 Gradle Wrapper）
 # CI 会自动完成；本地构建先同步 Python 源，再执行 Gradle：
 bash android/sync_python.sh
-cd android && gradle assembleRelease -PVERSION_NAME=1.1.0 -PVERSION_CODE=10100
+cd android && ./gradlew assembleRelease -PVERSION_NAME=1.1.0 -PVERSION_CODE=10100
 # 产物：android/app/build/outputs/apk/release/app-release.apk
 ```
 
