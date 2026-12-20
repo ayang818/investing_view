@@ -35,27 +35,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 拉取源码
+        id: checkout
         uses: actions/checkout@v4
 
       - name: 安装 JDK 17
+        id: java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: 安装 Python 3.11（Chaquopy 构建需要）
+        id: python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: 准备 Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: 安装 Android SDK 组件
         id: sdk
         run: |
           set -o pipefail
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" "platform-tools" 2>&1 | tee /tmp/ci-sdk.log
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Android SDK: $SDK"
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then
+            SDKMGR="$(command -v sdkmanager || true)"
+          fi
+          echo "sdkmanager: $SDKMGR"
+          test -n "$SDKMGR"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" "platform-tools" 2>&1 | tee /tmp/ci-sdk.log
 
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
@@ -126,6 +135,8 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           RELEASE_OUTCOME: ${{ steps.release.outcome }}
           SDK_OUTCOME: ${{ steps.sdk.outcome }}
+          JAVA_OUTCOME: ${{ steps.java.outcome }}
+          PYTHON_OUTCOME: ${{ steps.python.outcome }}
           SYNC_OUTCOME: ${{ steps.sync.outcome }}
           VERSION_OUTCOME: ${{ steps.version.outcome }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
@@ -146,7 +157,7 @@ jobs:
             [ -f "$f" ] && cp "$f" "ci-logs/$(basename "$f" .log)-${GITHUB_RUN_ID}.log" || true
           done
           cat > "android-ci-${GITHUB_RUN_ID}.json" <<EOF
-          {"status":"${JOB_STATUS}","event":"${GITHUB_EVENT_NAME}","ref":"${GITHUB_REF}","sha":"${GITHUB_SHA}","version":"${VERSION}","sdkOutcome":"${SDK_OUTCOME}","syncOutcome":"${SYNC_OUTCOME}","versionOutcome":"${VERSION_OUTCOME}","buildOutcome":"${BUILD_OUTCOME}","releaseTag":"${RELEASE_TAG}","releaseOutcome":"${RELEASE_OUTCOME}","time":"$(date -u +%FT%TZ)"}
+          {"status":"${JOB_STATUS}","event":"${GITHUB_EVENT_NAME}","ref":"${GITHUB_REF}","sha":"${GITHUB_SHA}","version":"${VERSION}","javaOutcome":"${JAVA_OUTCOME}","pythonOutcome":"${PYTHON_OUTCOME}","sdkOutcome":"${SDK_OUTCOME}","syncOutcome":"${SYNC_OUTCOME}","versionOutcome":"${VERSION_OUTCOME}","buildOutcome":"${BUILD_OUTCOME}","releaseTag":"${RELEASE_TAG}","releaseOutcome":"${RELEASE_OUTCOME}","time":"$(date -u +%FT%TZ)"}
           EOF
           git add "android-ci-${GITHUB_RUN_ID}.json" ci-logs
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "ci: android build ${GITHUB_RUN_ID} (${JOB_STATUS})" || exit 0
