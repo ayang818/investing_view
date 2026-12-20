@@ -1026,3 +1026,78 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
   html { scroll-behavior: auto; }
 }
+
+/* ---------- 移动端 / Android App 适配 ---------- */
+.fab-add { display: none; }
+.screener-scroll-hint { display: none; }
+body.no-ocr .ocr-only,
+body.no-ocr .upload-card,
+body.no-ocr [data-action="open-upload"] { display: none !important; }
+body.no-ocr .intake-grid { grid-template-columns: minmax(0, 1fr); }
+body.no-ocr .manual-card { max-width: 640px; }
+
+@media (max-width: 800px) {
+  .topbar { padding-top: calc(14px + env(safe-area-inset-top)); }
+  .modal, .modal.modal-lg, .modal.modal-md { max-height: 94dvh; }
+  .modal-close { width: 40px; height: 40px; }
+  .icon-btn, .c-act .icon-btn { width: 38px; height: 38px; }
+  .picker-menu { max-height: min(264px, 38dvh); -webkit-overflow-scrolling: touch; }
+
+  /* 历史分位表：窄屏改为紧凑数值徽标，完整展示 1/3/5/10 年 */
+  .pct-row { grid-template-columns: 38px 54px repeat(4, minmax(0, 1fr)); gap: 5px; min-width: 0; }
+  .pct-head { font-size: 10px; gap: 3px; padding: 0; }
+  .pct-name { font-size: 11.5px; }
+  .pct-current { font-size: 11px; }
+  .pct-cell { justify-content: stretch; min-width: 0; }
+  .pct-cell .pct-bar { display: none; }
+  .pct-cell b { width: 100%; text-align: center; font-size: 10.5px; padding: 3px 0; border-radius: 6px; background: var(--surface-3); color: var(--ink-2); }
+  .pct-cell.is-high b { background: var(--gold-soft); color: #7a5718; }
+  .pct-cell.is-low b { background: var(--green-soft); color: var(--green-2); }
+  .pct-cell.is-mid b { background: #e9efe9; color: var(--ink-2); }
+  .pct-cell.is-empty { justify-content: center; }
+
+  /* 选股结果表格横向滑动提示 */
+  .screener-scroll-hint { display: block; margin: 0 0 6px; font-size: 11px; color: var(--muted); text-align: right; }
+  .screener-table-wrap { -webkit-overflow-scrolling: touch; }
+
+  /* 悬浮「添加持仓」按钮（移动端滚动长列表时随时添加） */
+  .fab-add {
+    position: fixed; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 60;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 48px; padding: 0 18px 0 14px; border-radius: 999px;
+    background: linear-gradient(145deg, #1b4e3c, #11382c); color: #fbf5e6;
+    font-size: 14px; font-weight: 700; letter-spacing: .01em;
+    box-shadow: 0 16px 32px -12px rgba(18, 60, 47, .75), inset 0 0 0 1px rgba(255, 255, 255, .08);
+    transition: transform .15s ease;
+  }
+  .fab-add .icon { width: 20px; height: 20px; }
+  .fab-add:active { transform: translateY(1px); }
+  body.modal-open .fab-add { display: none; }
+  .footer-bottom { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .toast-root { bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .link-btn { padding: 4px 0; }
+}
+
+@media (max-width: 640px) {
+  /* 顶栏改为两行网格：品牌 + 数据日期；下一行选股（图标）+ 操作按钮 */
+  .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px 12px;
+    padding: calc(12px + env(safe-area-inset-top)) 16px 10px;
+  }
+  .brand { grid-column: 1; grid-row: 1; }
+  .topbar-right { display: contents; }
+  .data-pill { grid-column: 2; grid-row: 1; justify-self: end; max-width: 100%; }
+  .screener-trigger { grid-column: 1; grid-row: 2; justify-self: start; }
+  .header-actions { grid-column: 2; grid-row: 2; justify-self: end; flex-wrap: nowrap; }
+  .header-actions .btn { padding: 0 10px; }
+  .data-pill { padding: 0 10px; }
+}
+
+@media (max-width: 380px) {
+  .header-actions .btn { padding: 0 8px; font-size: 12.5px; }
+  .brand-text small { display: none; }
+  .data-pill { font-size: 11px; }
+}

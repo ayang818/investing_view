@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+def versionNameValue = (project.findProperty("VERSION_NAME") ?: "1.1.0").toString().replaceFirst(/^v/, "")
+def versionCodeValue = (project.findProperty("VERSION_CODE") ?: "2").toString().toInteger()
+
+android {
+    namespace 'com.ayang818.dividendledger'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.ayang818.dividendledger"
+        minSdk 24
+        targetSdk 34
+        versionCode versionCodeValue
+        versionName versionNameValue
+
+        ndk {
+            // Python 3.11 同时支持 32/64 位，覆盖绝大多数安卓手机
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file("app/dividendledger-release.p12")
+            storePassword project.findProperty("RELEASE_STORE_PASSWORD") ?: "dividendledger2026"
+            keyAlias project.findProperty("RELEASE_KEY_ALIAS") ?: "dividendledger"
+            keyPassword project.findProperty("RELEASE_KEY_PASSWORD") ?: "dividendledger2026"
+            storeType "PKCS12"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        // 可选：本机存在多个 Python 时指定 3.11 解释器（CI 无需设置，自动使用 python3.11）
+        def buildPythonPath = project.findProperty("BUILD_PYTHON")
+        if (buildPythonPath) {
+            buildPython(buildPythonPath.toString())
+        }
+    }
+}

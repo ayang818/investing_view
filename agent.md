@@ -24,10 +24,12 @@
 | `static/styles.css` | 全部样式与响应式断点（1279 / 960 / 800 / 520px）。 |
 | `static/sample-holdings.png`、`sample-holdings-hk.png` | A 股、港股示例持仓截图，用于 OCR 自测与空状态示例。 |
 | `desktop.py` | 桌面版入口（Windows / macOS）：单实例、本地服务、pywebview 窗口、数据目录、日志、关闭清理。 |
+| `android/` | Android 工程（Chaquopy + 系统 WebView + 本地 Python 服务）：`app/src/main/java/.../MainActivity.java` 启动服务并加载 `http://127.0.0.1:8000/`；`app/src/main/python/android_boot.py` 配置 `DIVIDEND_PLATFORM=android` 并启动/停止 `server.py`；`app/build.gradle` 配置 Python 3.11、ABI（arm64-v8a / armeabi-v7a）与发布签名；`app/src/main/res` 为图标/主题/网络安全配置；`sync_python.sh` / `sync_python.ps1` 把根目录 `server.py`、`market.py`、`static/` 同步到 `android/app/src/main/python/`（生成文件不入库）。 |
+| `.github/workflows/build-android.yml` | Android 自动构建流水线：同步 Python 源 → Gradle 构建 release APK → 上传 `DividendLedger-Android` artifact；推送 `v*` 标签时自动创建/更新 GitHub Release 并上传 `DividendLedger-<版本>-android.apk`。 |
 | `build_app.ps1` | Windows 一键打包（PyInstaller onedir）并可 `-Install` 安装到本机 + 创建桌面/开始菜单快捷方式。 |
 | `build_mac.sh` | macOS 一键打包脚本（仅能在 macOS 上运行）：生成 `dist/DividendLedger.app`、ad-hoc 签名与 `dist/release/DividendLedger-<版本>-macOS-<arch>.dmg`。 |
 | `.github/workflows/build-desktop.yml` | GitHub Actions 双平台构建流水线（`build-windows` 生成 Inno Setup 安装包、`build-macos` 生成 DMG）；推送到 `main` 且命中 paths、`v*` 标签、`workflow_dispatch` 均可触发，分别上传 `DividendLedger-Windows` / `DividendLedger-macOS` artifact。 |
-| `packaging/make_icon.py` | 用 Pillow 生成 `assets/app.ico`、`assets/app.icns`、`assets/app-icon.png`、`assets/app-preview.png`。 |
+| `packaging/make_icon.py` | 用 Pillow 生成 `assets/app.ico`、`assets/app.icns`、`assets/app-icon.png`、`assets/app-preview.png` 以及 Android `mipmap-*/ic_launcher.png`。 |
 | `requirements.txt` | OCR + 桌面版运行/打包依赖。 |
 | `build/`、`dist/`、`__pycache__/` | 构建产物/缓存，不要手改，可由 `build_app.ps1` 重新生成。 |
 
@@ -97,6 +99,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 脚本使用 `--windowed --name DividendLedger --icon assets/app.icns --hidden-import webview.platforms.cocoa`，把 Info.plist 的显示名改为「股息簿」，并做 ad-hoc 签名（`codesign --sign -`）；首次打开需右键「打开」或移除 quarantine 属性。
 - macOS 用户数据在 `~/Library/Application Support/DividendLedger/`，覆盖升级 `.app` 不影响该目录。
 - 改动依赖或新增静态资源时，同步更新 `build_mac.sh` 的 `--hidden-import` / `--add-data` 与 `build_app.ps1`。
+
+### Android 构建与发布（`android/`）
+
+- **架构**：Android 不是重写前端，而是用 Chaquopy 在 App 内运行同一份 `server.py` + `market.py`，系统 WebView 加载 `http://127.0.0.1:8000/`；页面数据（localStorage）保存在 App 内部 WebView 存储中，卸载 App 会清除，需通过页脚导出备份。
+- **能力差异**：Android 未打包 OCR/ONNX 依赖，`server.py` 导入 `ocr_holdings` 失败会自动降级；`/api/meta` 返回 `platform: "android"` 与 `capabilities.ocr: false`，前端据此通过 `body.no-ocr` 隐藏截图上传入口并改写引导文案。WebView User-Agent 带 `DividendLedgerAndroid/<版本>`，前端 `isAndroidApp()` 可提前识别。
+- **原生桥接**：`MainActivity` 通过 `addJavascriptInterface` 暴露 `window.DividendAndroid.saveBackup(filename, content)`，前端 `exportData()` 优先调用它把备份写入系统「下载/DividendLedger」；导入备份依赖 `WebChromeClient.onShowFileChooser`（系统文件选择器）。返回键调用 `window.__androidBack()`，有弹窗时先关闭弹窗。
+- **同步源码**：`android/app/src/main/python/` 下的 `server.py`、`market.py`、`static/` 是由 `android/sync_python.sh`（CI）或 `sync_python.ps1`（Windows）从仓库根目录复制生成的，**不要手改或提交**（已在 `.gitignore` 排除）。改动根目录 Python 或 `static/` 后，记得重新同步再构建。
+- **签名与数据保留**：发布签名使用仓库内 `android/app/dividendledger-release.p12`（PKCS12，别名 `dividendledger`，密码默认值见 `android/app/build.gradle`，可用 `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD` 覆盖）。**不要更换签名文件**，否则无法覆盖安装，用户的本地持仓会丢失。
+- **构建**：需要 JDK 17、Android SDK（platform 35、build-tools 35.0.0/34.0.0）、Gradle 8.9、Python 3.11（Chaquopy 编译字节码用）。CI 由 `.github/workflows/build-android.yml` 自动完成。本机 Windows 可设置 `JAVA_HOME`、`ANDROID_HOME` 后执行 `android\sync_python.ps1`，再用 Gradle `assembleRelease -PBUILD_PYTHON=<python3.11 路径>`（本机 `py -3.11` 不在 PATH 时）构建；产物为 `android/app/build/outputs/apk/release/app-release.apk`。
+- **发版**：推送 `v*` 标签会触发 Android 流水线并自动创建/更新对应 GitHub Release，上传 `DividendLedger-<版本>-android.apk`（`RELEASE_NOTES.md` 作为发布说明）；`workflow_dispatch` 也可手动指定 `version` 与 `release_tag`。版本号通过 `-PVERSION_NAME` / `-PVERSION_CODE` 传入。
+- **改动依赖/前端时**：修改根目录 `server.py`、`market.py`、`static/` 后无需改 Android 工程，同步脚本会自动带入；新增根目录 Python 模块时需同步更新 `android/sync_python.sh` 与 `sync_python.ps1` 的复制列表。
 
 ### 修改类型对应的注意事项
 - **改前端（`static/` 下已有文件）**：直接改，重新打包即可；无需构建工具。

@@ -128,7 +128,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/meta":
                 refresh = (query.get("refresh") or ["0"])[0] == "1"
-                self._ok(market.get_meta(refresh=refresh))
+                meta = market.get_meta(refresh=refresh)
+                platform = os.environ.get("DIVIDEND_PLATFORM", "web")
+                meta["platform"] = platform
+                meta["capabilities"] = {
+                    "ocr": ocr_holdings is not None,
+                    "exportBridge": platform == "android",
+                }
+                self._ok(meta)
                 return
             if path == "/api/universe":
                 force = (query.get("refresh") or ["0"])[0] == "1"
@@ -181,6 +188,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_ocr(self):
         if ocr_holdings is None:
+            if os.environ.get("DIVIDEND_PLATFORM") == "android":
+                raise ApiError(503, "安卓版暂不支持截图识别，请使用「手动添加」录入持仓。", "ocr_unavailable")
             raise ApiError(
                 503,
                 "截图识别组件未安装或加载失败，请运行 pip install -r requirements.txt 后重启；也可以先使用手动录入。",

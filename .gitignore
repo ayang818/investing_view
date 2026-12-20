@@ -18,6 +18,13 @@ dist/
 # 生成的图标预览
 assets/app-preview.png
 
+# Android 构建产物与同步生成的 Python 源（由 android/sync_python.* 生成，不提交）
+android/.gradle/
+android/local.properties
+android/app/src/main/python/server.py
+android/app/src/main/python/market.py
+android/app/src/main/python/static/
+
 # IDE / 系统
 .vs/
 .vscode/

@@ -56,6 +56,23 @@ const state = {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+/* ============ 平台能力（Web / Android App） ============ */
+function isAndroidApp() {
+  return /DividendLedgerAndroid/i.test(navigator.userAgent || '');
+}
+function ocrAvailable() {
+  if (isAndroidApp()) return false;
+  if (state.meta && state.meta.capabilities && typeof state.meta.capabilities.ocr === 'boolean') {
+    return state.meta.capabilities.ocr;
+  }
+  return true;
+}
+function syncPlatformClasses() {
+  const android = isAndroidApp() || !!(state.meta && state.meta.platform === 'android');
+  document.body.classList.toggle('platform-android', android);
+  document.body.classList.toggle('no-ocr', !ocrAvailable());
+}
+
 /* ============ 基础工具 ============ */
 function esc(value) {
   return String(value == null ? '' : value)
@@ -325,6 +342,7 @@ async function loadMeta(refresh = false) {
   } catch (err) {
     state.metaError = err.message;
   }
+  syncPlatformClasses();
   renderHeader();
 }
 
@@ -551,6 +569,8 @@ function renderHeader() {
     dateEl.textContent = '正在连接数据';
   }
   actions.hidden = viewHoldings().length === 0;
+  const fab = $('.fab-add');
+  if (fab) fab.hidden = viewHoldings().length === 0;
   const btn = $('#refreshBtn');
   if (btn) btn.classList.toggle('spinning', state.refreshing);
 }
@@ -1517,13 +1537,25 @@ function exportData() {
     holdings: target ? target.holdings : [],
     tax: target ? target.tax : { ...DEFAULT_TAX },
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+  const text = JSON.stringify(payload, null, 2);
   const now = new Date();
   const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  const filename = `股息簿持仓备份-${stamp}.json`;
+  // Android App 通过原生桥接保存到「下载」目录（WebView 不支持 Blob 下载）
+  if (window.DividendAndroid && typeof window.DividendAndroid.saveBackup === 'function') {
+    try {
+      const savedPath = window.DividendAndroid.saveBackup(filename, text);
+      if (savedPath) {
+        toast(`已导出备份：${savedPath}`, 'success');
+        return;
+      }
+    } catch (err) { /* 回退到浏览器下载 */ }
+  }
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `股息簿持仓备份-${stamp}.json`;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -1691,6 +1723,10 @@ function walletSelectHtml(id, selectedId, attrs = '') {
 }
 
 function openUploadModal() {
+  if (!ocrAvailable()) {
+    openManualModal();
+    return;
+  }
   const wallet = targetWallet();
   state.modal = { type: 'upload' };
   state.ocr = { step: 'idle', imageUrl: '', imageName: '', rows: [], error: '', pickerIdx: null, activeIndex: -1, suggestions: [], walletId: wallet ? wallet.id : '' };
@@ -2091,6 +2127,7 @@ function buildScreenerResultsHtml(result, loading, error) {
     </tr>`;
   }).join('');
   return `${summary}
+    <p class="screener-scroll-hint">左右滑动查看完整表格</p>
     <div class="screener-table-wrap">
       <table class="screener-table">
         <thead><tr><th>名称 / 代码</th><th class="num">现价</th><th class="num">股息率</th><th class="num">PE</th><th class="num">PB</th><th class="num">股息率分位</th><th class="num">PE 分位</th><th class="num">PB 分位</th><th class="num">价格分位</th><th></th></tr></thead>
@@ -2144,6 +2181,10 @@ async function runScreener(form) {
     if (state.modal && state.modal.type === 'screener') {
       state.modal.loading = false;
       renderModal();
+      if (window.innerWidth <= 800) {
+        const results = $('.screener-results');
+        if (results) results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   }
 }
@@ -2174,10 +2215,10 @@ function buildUploadModalHtml() {
       <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="uploadModalTitle">
         ${head('上传券商 App 的持仓页面截图，自动识别股票、持股数量与成本价，支持 A 股与港股。')}
         <div class="modal-body">
-          <div class="dropzone modal-drop" id="ocrDropzone" role="button" tabindex="0" aria-label="选择或拖入持仓截图">
+          <div class="dropzone modal-drop" id="ocrDropzone" role="button" tabindex="0" aria-label="选择持仓截图">
             <div class="drop-icon"><svg class="icon"><use href="#i-image"></use></svg></div>
-            <div class="drop-title">拖入持仓截图，或点击选择文件</div>
-            <div class="drop-sub">支持 PNG / JPG / WebP，单张不超过 10MB · 也可以直接 Ctrl + V 粘贴</div>
+            <div class="drop-title">点击选择持仓截图</div>
+            <div class="drop-sub">支持 PNG / JPG / WebP，单张不超过 10MB · 电脑端可拖入或 Ctrl + V 粘贴</div>
           </div>
           <input type="file" id="ocrFileInput" accept="image/png,image/jpeg,image/webp" hidden>
           <div class="ocr-wallet-row">
@@ -2679,6 +2720,7 @@ function confirmOcrImport() {
 }
 
 function handlePaste(e) {
+  if (!ocrAvailable()) return;
   const items = (e.clipboardData && e.clipboardData.items) || [];
   let file = null;
   for (const item of items) {
@@ -2734,8 +2776,17 @@ function bindInlineArea() {
   }
 }
 
+window.__androidBack = function () {
+  if (state.modal) {
+    closeModal();
+    return true;
+  }
+  return false;
+};
+
 function init() {
   loadLocal();
+  syncPlatformClasses();
   bindGlobalEvents();
   bindInlineArea();
   document.addEventListener('input', handleOcrInput);

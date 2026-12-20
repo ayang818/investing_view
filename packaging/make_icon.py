@@ -71,6 +71,15 @@ def make_base() -> Image.Image:
     return img
 
 
+def write_android_icons(base: Image.Image) -> None:
+    res_dir = os.path.join(ROOT, "android", "app", "src", "main", "res")
+    sizes = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+    for density, size in sizes.items():
+        folder = os.path.join(res_dir, f"mipmap-{density}")
+        os.makedirs(folder, exist_ok=True)
+        base.resize((size, size), Image.LANCZOS).save(os.path.join(folder, "ic_launcher.png"))
+
+
 def main():
     base = make_base()
     base.resize((512, 512), Image.LANCZOS).save(os.path.join(ASSETS, "app-icon.png"))
@@ -78,7 +87,8 @@ def main():
     base.save(os.path.join(ASSETS, "app.ico"), format="ICO", sizes=sizes)
     base.save(os.path.join(ASSETS, "app.icns"), format="ICNS")
     base.resize((256, 256), Image.LANCZOS).save(os.path.join(ASSETS, "app-preview.png"))
-    print("icon written:", os.path.join(ASSETS, "app.ico"), os.path.join(ASSETS, "app.icns"))
+    write_android_icons(base)
+    print("icon written:", os.path.join(ASSETS, "app.ico"), os.path.join(ASSETS, "app.icns"), "android mipmaps")
 
 
 if __name__ == "__main__":

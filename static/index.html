@@ -59,7 +59,7 @@
         <div class="hero-copy">
           <div class="eyebrow">ANNUAL DIVIDEND CALCULATOR</div>
           <h1>把持仓放进来，<br>算清<span class="hl">每年股息</span>。</h1>
-          <p class="hero-lead">上传一张券商持仓截图，或手动输入股票与股数。自动匹配 A 股、港股最新行情与近 12 个月分红方案，把税前、红利税和税后年度股息一次算清。</p>
+          <p class="hero-lead"><span class="ocr-only">上传一张券商持仓截图，或</span>手动输入股票与股数。自动匹配 A 股、港股最新行情与近 12 个月分红方案，把税前、红利税和税后年度股息一次算清。</p>
           <div class="hero-chips">
             <span class="chip">A 股 + 港股</span>
             <span class="chip">ETF / LOF</span>
@@ -101,8 +101,8 @@
           </div>
           <div class="dropzone" id="inlineDropzone" data-dropzone="inline" tabindex="0" role="button" aria-label="上传持仓截图">
             <div class="drop-icon"><svg class="icon"><use href="#i-image"></use></svg></div>
-            <div class="drop-title">拖入截图，或点击选择文件</div>
-            <div class="drop-sub">也可以直接 Ctrl + V 粘贴 · 支持 PNG / JPG / WebP</div>
+            <div class="drop-title">点击选择持仓截图</div>
+            <div class="drop-sub">支持 PNG / JPG / WebP · 电脑端可拖入或 Ctrl + V 粘贴</div>
           </div>
           <div class="sample-row">
             <span>没有截图？试试</span>
@@ -154,7 +154,7 @@
       <div class="steps">
         <div class="step">
           <span class="step-no">01</span>
-          <div><strong>导入持仓</strong><p>上传截图自动识别，或搜索代码/名称手动添加，A 股与港股可以放进同一个组合。</p></div>
+          <div><strong>导入持仓</strong><p><span class="ocr-only">上传截图自动识别，或</span>搜索代码/名称手动添加，A 股与港股可以放进同一个组合。</p></div>
         </div>
         <div class="step">
           <span class="step-no">02</span>
@@ -201,6 +201,9 @@
     </div>
   </footer>
 
+  <button class="fab-add" type="button" data-action="open-manual" aria-label="添加持仓" hidden>
+    <svg class="icon"><use href="#i-plus"></use></svg><span>添加持仓</span>
+  </button>
   <div id="modalRoot"></div>
   <div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
   <script src="app.js"></script>
