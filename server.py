@@ -147,6 +147,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(502, str(exc), "upstream_unavailable")
                 self._ok(data)
                 return
+            if path == "/api/screener":
+                params = {key: values[0] for key, values in query.items() if values}
+                try:
+                    data = market.screen_stocks(params)
+                except market.DataSourceError as exc:
+                    raise ApiError(502, str(exc), "upstream_unavailable")
+                self._ok(data)
+                return
             if path.startswith("/api/"):
                 raise ApiError(404, "接口不存在", "not_found")
             self._serve_static(path)

@@ -7,7 +7,7 @@
 const STORE_HOLDINGS = 'dividend_holdings_v1';
 const STORE_TAX = 'dividend_tax_v1';
 const STORE_WALLETS = 'dividend_wallets_v1';
-const STORE_UNIVERSE = 'dividend_universe_v2';
+const STORE_UNIVERSE = 'dividend_universe_v4';
 
 const DEFAULT_TAX = { a: 0.10, hk: 0.20 };
 const TAX_OPTIONS = {
@@ -72,7 +72,7 @@ function normText(value) {
 
 function marketOf(code) {
   if (/^\d{5}$/.test(code)) return 'HK';
-  if (code.startsWith('6')) return 'SH';
+  if (code.startsWith('6') || code.startsWith('5')) return 'SH';
   if (code.startsWith('4') || code.startsWith('8') || code.startsWith('92')) return 'BJ';
   return 'SZ';
 }
@@ -190,7 +190,11 @@ function normalizeHoldings(raw) {
     const shares = Math.round(Number(item.shares));
     if (!Number.isFinite(shares) || shares <= 0) return;
     seen.add(code);
-    out.push({ code, shares, cost: Number(item.cost) > 0 ? Number(item.cost) : null });
+    const fee = Number(item.fee);
+    out.push({
+      code, shares, cost: Number(item.cost) > 0 ? Number(item.cost) : null,
+      fee: item.fee != null && item.fee !== '' && Number.isFinite(fee) && fee >= 0 ? fee : null,
+    });
   });
   return out;
 }
@@ -404,10 +408,15 @@ function calcPortfolio() {
     const hk = market === 'HK';
     const currency = hk ? 'HKD' : 'CNY';
     const fx = hk ? fxHkd : 1;
-    const taxRate = hk ? Number(wallet.tax.hk) : Number(wallet.tax.a);
+    const uni = universeLookup(code);
+    const isFund = data ? !!data.isFund : !!(uni && (uni.isFund || uni.type === 'ETF' || uni.type === 'LOF'));
+    const fundType = data
+      ? (data.fundType || (isFund ? 'ETF' : null))
+      : ((uni && (uni.type || (uni.isFund ? 'ETF' : null))) || (isFund ? 'ETF' : null));
+    // A 股基金/ETF 分红对个人投资者暂不征收个人所得税；港股 ETF 仍按港股渠道口径
+    const taxRate = hk ? Number(wallet.tax.hk) : (isFund ? 0 : Number(wallet.tax.a));
     const shares = Math.max(0, Number(holding.shares) || 0);
     const cost = Number(holding.cost) > 0 ? Number(holding.cost) : null;
-    const uni = universeLookup(code);
     const name = data ? data.name : (uni ? uni.name : code);
     const price = data ? data.price : null;
     const dps = data ? Number(data.ttmDps) || 0 : 0;
@@ -422,19 +431,32 @@ function calcPortfolio() {
     const netYield = price ? (dps * (1 - taxRate) / price) * 100 : null;
     const grossYield = price ? (dps / price) * 100 : null;
     const costYieldNet = cost ? (dps * (1 - taxRate) / cost) * 100 : null;
+    // 基金 / ETF 持有费（年化 %）：手动填写优先，否则用后端自动抓取的费率
+    const autoFee = data && data.fee ? data.fee : null;
+    const autoFeeTotal = autoFee && Number.isFinite(Number(autoFee.total)) ? Number(autoFee.total) : null;
+    const manualFeeRaw = holding.fee;
+    const hasManualFee = manualFeeRaw != null && manualFeeRaw !== '' && Number.isFinite(Number(manualFeeRaw)) && Number(manualFeeRaw) >= 0;
+    const feeRate = isFund ? (hasManualFee ? Number(manualFeeRaw) : autoFeeTotal) : null;
+    const feeSource = feeRate != null ? (hasManualFee ? 'manual' : 'auto') : null;
+    const annualFeeNative = isFund && feeRate != null && mvNative != null ? mvNative * feeRate / 100 : null;
+    const netAfterFeeNative = annualFeeNative != null ? netNative - annualFeeNative : null;
+    const netAfterFeeYield = netAfterFeeNative != null && price ? (netAfterFeeNative / (shares * price)) * 100 : null;
     const annualMap = {};
     if (data && Array.isArray(data.annual)) data.annual.forEach((item) => { annualMap[item.year] = item.dps; });
     return {
       key: `${wallet.id}:${code}`, walletId: wallet.id, walletName: wallet.name,
-      holding, index, code, status, error: entry && entry.error, data, name, market, hk, currency, fx, taxRate,
+      holding, index, code, status, error: entry && entry.error, data, name, market, hk, isFund, fundType, currency, fx, taxRate,
+      pe: data ? data.pe : null, pb: data ? data.pb : null, percentiles: data ? data.percentiles : null,
       shares, cost, price, changePct: data ? data.changePct : null, dps, grossNative, netNative, taxNative,
       grossCny, netCny, taxCny, mvNative, mvCny, netYield, grossYield, costYieldNet, annualMap,
+      feeRate, feeSource, feeDetail: autoFee, hasManualFee, annualFeeNative, netAfterFeeNative,
+      netAfterFeeCny: netAfterFeeNative != null ? netAfterFeeNative * fx : null, netAfterFeeYield,
     };
   });
 
   const okRows = rows.filter((r) => r.status === 'ok');
   const totals = {
-    grossCny: 0, taxCny: 0, netCny: 0, mvCny: 0, hasMv: false,
+    grossCny: 0, taxCny: 0, netCny: 0, mvCny: 0, hasMv: false, feeCny: 0, netAfterFeeCny: 0,
     grossNativeByCur: { CNY: 0, HKD: 0 }, netNativeByCur: { CNY: 0, HKD: 0 }, taxNativeByCur: { CNY: 0, HKD: 0 },
   };
   okRows.forEach((r) => {
@@ -445,9 +467,13 @@ function calcPortfolio() {
     totals.netNativeByCur[r.currency] += r.netNative;
     totals.taxNativeByCur[r.currency] += r.taxNative;
     if (r.mvCny != null) { totals.mvCny += r.mvCny; totals.hasMv = true; }
+    if (r.annualFeeNative != null) totals.feeCny += r.annualFeeNative * r.fx;
+    totals.netAfterFeeCny += (r.netAfterFeeNative != null ? r.netAfterFeeNative : r.netNative) * r.fx;
   });
   totals.netYield = totals.hasMv && totals.mvCny > 0 ? (totals.netCny / totals.mvCny) * 100 : null;
   totals.grossYield = totals.hasMv && totals.mvCny > 0 ? (totals.grossCny / totals.mvCny) * 100 : null;
+  totals.netAfterFeeYield = totals.hasMv && totals.mvCny > 0 ? (totals.netAfterFeeCny / totals.mvCny) * 100 : null;
+  totals.fundFeeCount = okRows.filter((r) => r.feeRate != null).length;
   totals.monthlyNet = totals.netCny / 12;
   totals.effectiveTaxRate = totals.grossCny > 0 ? (totals.taxCny / totals.grossCny) * 100 : null;
   totals.aCount = rows.filter((r) => r.market !== 'HK').length;
@@ -597,6 +623,13 @@ function buildDashboardHtml(ctx) {
   const scopeText = ctx.viewAll
     ? (multiWallet ? `全部账户汇总 · ${state.wallets.length} 个账户` : '全部持仓')
     : `账户：${ctx.activeWallet ? ctx.activeWallet.name : ''}`;
+  const feeLineHtml = t.fundFeeCount > 0 && !loadingOnly
+    ? `<div class="summary-sub summary-fee">
+        <span>基金持有费（年化）<b>− ¥ ${fmtNum(t.feeCny, 2)}</b></span><span class="sep">|</span>
+        <span>扣费后净到手 <b>¥ ${fmtNum(t.netAfterFeeCny, 2)}</b></span><span class="sep">|</span>
+        <span>扣费后组合股息率 <b>${t.netAfterFeeYield == null ? '—' : `${t.netAfterFeeYield.toFixed(2)}%`}</b></span>
+      </div>`
+    : '';
 
   const summaryHtml = `
     <section class="summary-card" aria-label="年度股息汇总">
@@ -611,6 +644,7 @@ function buildDashboardHtml(ctx) {
           <span>综合税负 <b>${effectiveTax}</b></span>
           ${t.pending && ctx.okRows.length > 0 ? '<span class="sep">|</span><span>部分持仓加载中…</span>' : ''}
         </div>
+        ${feeLineHtml}
         <div class="summary-taxline">
           <button class="tax-assumption" type="button" data-action="open-tax" title="调整税率假设">
             <svg class="icon"><use href="#i-percent"></use></svg>
@@ -670,7 +704,7 @@ function buildDashboardHtml(ctx) {
         <div>股票</div><div>持股数</div><div>现价 / 成本</div><div style="text-align:right">持仓市值</div><div>近12月每股分红</div><div>税后股息率</div><div style="text-align:right">年度股息（税后）</div><div></div>
       </div>
       <div class="holdings-list" id="holdingsList">${rowsHtml}</div>
-      <p class="detail-note" style="margin-top:14px">持股数与成本可直接修改，金额即时重算；年度股息按近 12 个月已实施现金分红（税前）扣除预估红利税后估算。</p>
+      <p class="detail-note" style="margin-top:14px">持股数、成本与持仓市值（单位：万）可直接修改；改持仓市值会按现价折算持股数并取整到股，金额即时重算；年度股息按近 12 个月已实施现金分红（税前）扣除预估红利税后估算。基金 / ETF 另按「持仓市值 × 年化综合费率（管理费 + 托管费 + 销售服务费）」估算持有费，给出扣费后净到手与股息率；展开明细可手动覆盖费率。</p>
     </section>`;
 
   const rightCol = `
@@ -751,7 +785,7 @@ function buildWalletOverviewHtml(ctx) {
 function buildHoldingRow(r) {
   const cur = r.currency;
   const avatar = `<span class="stock-avatar${r.hk ? ' hk' : ''}" aria-hidden="true">${esc((r.name || r.code).replace(/^\*?ST/, '').slice(0, 1) || '股')}</span>`;
-  const nameHtml = `<div class="stock-meta"><div class="stock-name-line"><span class="stock-name" title="${esc(r.name)}">${esc(r.name)}</span></div><div class="stock-sub">${esc(r.code)} · ${esc(MARKET_LABEL[r.market] || r.market)}</div></div>`;
+  const nameHtml = `<div class="stock-meta"><div class="stock-name-line"><span class="stock-name" title="${esc(r.name)}">${esc(r.name)}</span>${r.isFund ? `<span class="fund-tag">${esc(r.fundType || 'ETF')}</span>` : ''}</div><div class="stock-sub">${esc(r.code)} · ${esc(MARKET_LABEL[r.market] || r.market)}</div></div>`;
 
   if (r.status === 'error') {
     return `<div class="ht-row row-error" data-code="${r.code}" data-wallet="${esc(r.walletId)}" style="grid-template-columns:minmax(0,1fr) auto">
@@ -777,30 +811,105 @@ function buildHoldingRow(r) {
   const priceStr = r.price != null ? fmtPrice(r.price, cur) : '—';
   const costStr = r.cost ? `成本 ${fmtCost(r.cost, cur)}` : '未填成本';
   const costField = `<div class="val-sub cost-edit" title="${esc(costStr)} · 可直接修改成本价"><span class="cost-cur">${r.hk ? 'HK$' : '¥'}</span><input class="cost-input" type="number" min="0" step="0.001" inputmode="decimal" value="${r.cost != null ? esc(String(r.cost)) : ''}" placeholder="未填" data-field="cost" data-code="${r.code}" data-wallet="${esc(r.walletId)}" aria-label="${esc(r.name)} 成本价"></div>`;
-  const mvStr = r.mvNative != null ? fmtMarketValue(r.mvNative, cur) : '—';
   const mvSub = r.hk && r.mvCny != null ? `≈ ${fmtMarketValue(r.mvCny, 'CNY')}` : '';
+  const canEditMv = r.mvNative != null && r.price != null && r.price > 0;
+  const mvWan = canEditMv ? String(Number((r.mvNative / 10000).toFixed(4))) : '';
+  const mvMain = canEditMv
+    ? `<div class="mv-edit" title="当前市值 ${esc(fmtMoney(r.mvNative, cur))} · 修改后按现价 ${esc(fmtPrice(r.price, cur))} 折算持股数（取整到股）"><span class="mv-cur">${r.hk ? 'HK$' : '¥'}</span><input class="mv-input" type="number" min="0.0001" step="0.0001" inputmode="decimal" value="${esc(mvWan)}" data-field="mv" data-code="${r.code}" data-wallet="${esc(r.walletId)}" aria-label="${esc(r.name)} 持仓市值（万）"><span class="mv-unit">万</span></div>`
+    : `<div class="val-main">${esc(r.mvNative != null ? fmtMarketValue(r.mvNative, cur) : '—')}</div>`;
   const dpsStr = r.dps > 0 ? fmtDps(r.dps, cur) : '—';
   const dpsSub = r.dps > 0 ? `近 12 个月 · ${r.data.ttmEvents.length} 次` : '近 12 个月无分红';
+  const hasFee = r.feeRate != null;
   const yieldStr = r.dps > 0 && r.netYield != null ? `${r.netYield.toFixed(2)}%` : '—';
+  const feeYieldText = r.netAfterFeeYield == null ? '—' : `${r.netAfterFeeYield.toFixed(2)}%`;
+  const yieldSub = hasFee && r.dps > 0 ? `扣费后 ${feeYieldText}` : '税后股息率';
+  const yieldTitle = hasFee && r.dps > 0
+    ? `税后股息率 ${yieldStr} · 扣费后（扣除年化 ${r.feeRate.toFixed(2)}% 持有费）${feeYieldText}`
+    : '税后股息率';
   const ratePct = `${Math.round(r.taxRate * 100)}%`;
   const annualSub = r.dps <= 0
-    ? '暂无现金分红'
-    : (r.hk
+    ? `暂无现金分红${hasFee && r.annualFeeNative != null ? ` · 年费 −${fmtMoney(r.annualFeeNative, cur)}` : ''}`
+    : `${r.hk
       ? `折合 ¥ ${fmtNum(r.netCny, 2)} · 税 ${ratePct}`
-      : (r.taxRate > 0 ? `税前 ${fmtMoney(r.grossNative, 'CNY')} · 税 ${ratePct}` : '适用 0% 税率'));
+      : (r.taxRate > 0 ? `税前 ${fmtMoney(r.grossNative, 'CNY')} · 税 ${ratePct}` : (r.isFund ? '基金分红暂免个税' : '适用 0% 税率'))}${hasFee && r.netAfterFeeNative != null ? ` · 扣费后 ${fmtMoney(r.netAfterFeeNative, cur)}` : ''}`;
 
   return `<div class="ht-row${open ? ' is-open' : ''}" data-code="${r.code}" data-wallet="${esc(r.walletId)}">
     <div class="c-stock">${avatar}${nameHtml}</div>
     <div class="c-shares"><span class="cell-label">持股</span><div class="shares-wrap"><input class="shares-input" type="number" min="1" step="1" inputmode="numeric" value="${r.shares}" data-field="shares" data-code="${r.code}" data-wallet="${esc(r.walletId)}" aria-label="${esc(r.name)} 持股数量"><span class="shares-unit">股</span></div></div>
     <div class="c-price"><span class="cell-label">现价</span><div><div class="val-main">${priceStr}</div>${costField}</div></div>
-    <div class="c-mv"><span class="cell-label">持仓市值</span><div><div class="val-main" title="${r.mvNative != null ? esc(fmtMoney(r.mvNative, cur)) : ''}">${esc(mvStr)}</div>${mvSub ? `<div class="val-sub" title="${esc(fmtMoney(r.mvCny, 'CNY'))}">${esc(mvSub)}</div>` : ''}</div></div>
+    <div class="c-mv"><span class="cell-label">持仓市值</span><div class="mv-cell">${mvMain}${mvSub ? `<div class="val-sub" title="${esc(fmtMoney(r.mvCny, 'CNY'))}">${esc(mvSub)}</div>` : ''}</div></div>
     <div class="c-dps"><span class="cell-label">每股分红</span><div><div class="val-main">${dpsStr}</div><div class="val-sub">${dpsSub}</div></div></div>
-    <div class="c-yield"><span class="pill-yield${r.dps > 0 ? '' : ' muted'}">${yieldStr}</span><div class="val-sub">税后股息率</div></div>
+    <div class="c-yield"><span class="pill-yield${r.dps > 0 ? '' : ' muted'}" title="${esc(yieldTitle)}">${yieldStr}</span><div class="val-sub" title="${esc(yieldTitle)}">${esc(yieldSub)}</div></div>
     <div class="c-annual"><div class="val-main" title="${esc(fmtMoney(r.netNative, cur))}">${fmtMoney(r.netNative, cur)}</div><div class="val-sub">${esc(annualSub)}</div></div>
     <div class="c-act">
       <button class="icon-btn${open ? ' open' : ''}" type="button" data-action="toggle-detail" data-key="${esc(r.key)}" title="查看分红明细" aria-expanded="${open}" aria-label="查看 ${esc(r.name)} 分红明细"><svg class="icon"><use href="#i-chevron"></use></svg></button>
       <button class="icon-btn danger" type="button" data-action="remove-holding" data-wallet="${esc(r.walletId)}" data-code="${r.code}" title="移除持仓" aria-label="移除 ${esc(r.name)}"><svg class="icon"><use href="#i-trash"></use></svg></button>
     </div>
+  </div>`;
+}
+
+function pctCell(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '<span class="pct-cell is-empty">—</span>';
+  const n = Math.max(0, Math.min(100, Number(value)));
+  const cls = n >= 80 ? 'is-high' : (n <= 20 ? 'is-low' : 'is-mid');
+  return `<span class="pct-cell ${cls}" title="当前值位于历史 ${n.toFixed(1)}% 分位"><span class="pct-bar"><i style="width:${Math.max(2, n)}%"></i></span><b>${n.toFixed(1)}%</b></span>`;
+}
+
+function buildPercentileHtml(r) {
+  const pct = r.percentiles || (r.data && r.data.percentiles);
+  const cur = (pct && pct.current) || {};
+  const windows = (pct && pct.windows) || {};
+  const periods = [['1y', '近1年'], ['3y', '近3年'], ['5y', '近5年'], ['10y', '近10年']];
+  const divYield = cur.divYield != null ? `${(Number(cur.divYield) * 100).toFixed(2)}%` : '—';
+  const rows = [
+    { key: 'divYield', label: '股息率', current: divYield },
+    { key: 'pe', label: 'PE', current: cur.pe != null ? Number(cur.pe).toFixed(2) : '—' },
+    { key: 'pb', label: 'PB', current: cur.pb != null ? Number(cur.pb).toFixed(2) : '—' },
+    { key: 'price', label: '价格', current: cur.price != null ? fmtPrice(cur.price, r.currency) : '—' },
+  ];
+  const sourceNote = r.isFund
+    ? '基金 / ETF 不适用个股 PE/PB，以股息率分位与价格分位作参考。'
+    : (r.hk ? '港股 PE/PB 按财报 EPS_TTM 与 BPS 近似估算。' : 'A 股 PE/PB 来自东方财富每日估值。');
+  return `<div class="pct-block">
+    <div class="detail-title">历史分位 <span class="tag">1 / 3 / 5 / 10 年</span></div>
+    <div class="pct-table" role="table" aria-label="历史分位指标">
+      <div class="pct-row pct-head" role="row">
+        <span>指标</span><span>当前</span>${periods.map((p) => `<span>${p[1]}</span>`).join('')}
+      </div>
+      ${rows.map((row) => `<div class="pct-row" role="row">
+        <span class="pct-name">${row.label}</span>
+        <span class="pct-current">${row.current}</span>
+        ${periods.map(([key]) => pctCell(windows[key] ? windows[key][row.key] : null)).join('')}
+      </div>`).join('')}
+    </div>
+    <p class="detail-note">分位值 = 当前值在历史区间内的百分位（0% 最低，100% 最高）：股息率分位越高代表历史股息率越高，PE / PB 分位越低代表历史估值越低。${sourceNote} 历史不足 10 年时按可得数据计算。</p>
+  </div>`;
+}
+
+function feeBreakdownText(fee) {
+  if (!fee) return '';
+  const parts = [];
+  if (fee.management != null) parts.push(`管理费 ${Number(fee.management).toFixed(2)}%`);
+  if (fee.custody != null) parts.push(`托管费 ${Number(fee.custody).toFixed(2)}%`);
+  if (fee.salesService != null && Number(fee.salesService) > 0) parts.push(`销售服务费 ${Number(fee.salesService).toFixed(2)}%`);
+  return parts.join(' + ');
+}
+
+function buildFeeEditorHtml(r) {
+  const auto = r.feeDetail;
+  const autoTotal = auto && Number.isFinite(Number(auto.total)) ? Number(auto.total) : null;
+  let note = '';
+  if (r.hasManualFee) {
+    note = `手动填写，清空后恢复${autoTotal != null ? `自动获取值 ${autoTotal.toFixed(2)}%` : '为不计算持有费'}`;
+  } else if (autoTotal != null) {
+    note = `自动获取：${feeBreakdownText(auto) || '天天基金 F10'}`;
+  } else {
+    note = r.hk ? '港股 ETF 暂无自动费率数据，可手动填写年综合费率（如管理费 + 托管费）' : '未获取到自动费率，可手动填写年综合费率';
+  }
+  return `<div class="fee-editor">
+    <span class="fee-editor-label">年化持有费率</span>
+    <span class="fee-edit"><input class="fee-input" type="number" min="0" max="10" step="0.01" inputmode="decimal" value="${r.hasManualFee ? esc(String(r.holding.fee)) : ''}" placeholder="${autoTotal != null ? autoTotal.toFixed(2) : '手填'}" data-field="fee" data-code="${esc(r.code)}" data-wallet="${esc(r.walletId)}" aria-label="${esc(r.name)} 年化持有费率（%）"><span>%</span></span>
+    <span class="fee-editor-note">${esc(note)}</span>
   </div>`;
 }
 
@@ -810,6 +919,7 @@ function buildDetailHtml(r, ctx) {
   const ratePct = `${Math.round(r.taxRate * 100)}%`;
   const events = data.ttmEvents || [];
   const upcoming = data.upcoming || [];
+  const hasFee = r.feeRate != null;
 
   const eventHtml = events.length
     ? events.map((ev) => {
@@ -869,10 +979,15 @@ function buildDetailHtml(r, ctx) {
           <div class="detail-total-row"><span>当前持仓市值</span><b>${r.mvNative != null ? fmtMoney(r.mvNative, cur) : '—'}${r.hk && r.mvCny != null ? ` <span style="font-weight:500;opacity:.8">≈ ¥ ${fmtNum(r.mvCny, 2)}</span>` : ''}</b></div>
           <div class="detail-total-row"><span>近 12 个月每股分红合计</span><b>${fmtDps(r.dps, cur)} × ${r.shares} 股</b></div>
           <div class="detail-total-row"><span>税前年度股息</span><b>${fmtMoney(r.grossNative, cur)}</b></div>
-          <div class="detail-total-row"><span>预估红利税（${ratePct}）</span><b>− ${fmtMoney(r.taxNative, cur)}</b></div>
-          <div class="detail-total-row strong"><span>税后年度股息</span><b>${fmtMoney(r.netNative, cur)}${r.hk ? ` <span style="font-weight:500;opacity:.8">≈ ¥ ${fmtNum(r.netCny, 2)}</span>` : ''}</b></div>
+          <div class="detail-total-row"><span>预估红利税（${r.isFund && !r.hk ? '基金暂免' : ratePct}）</span><b>− ${fmtMoney(r.taxNative, cur)}</b></div>
+          <div class="detail-total-row${hasFee ? '' : ' strong'}"><span>税后年度股息</span><b>${fmtMoney(r.netNative, cur)}${r.hk ? ` <span style="font-weight:500;opacity:.8">≈ ¥ ${fmtNum(r.netCny, 2)}</span>` : ''}</b></div>
+          ${hasFee ? `
+          <div class="detail-total-row"><span>基金综合费率（年化${r.feeSource === 'manual' ? ' · 手动' : ''}）</span><b>${r.feeRate.toFixed(2)}%</b></div>
+          <div class="detail-total-row"><span>预估年度持有费（市值 × 费率）</span><b>− ${fmtMoney(r.annualFeeNative, cur)}</b></div>
+          <div class="detail-total-row strong"><span>扣费后净到手（税后股息 − 持有费）</span><b>${fmtMoney(r.netAfterFeeNative, cur)}${r.hk && r.netAfterFeeCny != null ? ` <span style="font-weight:500;opacity:.8">≈ ¥ ${fmtNum(r.netAfterFeeCny, 2)}</span>` : ''}</b></div>` : ''}
         </div>
-        <p class="detail-note">年度股息按近 12 个月已实施现金分红 × 当前持股数估算；实际派息金额、除息日与税额以公司公告及券商扣款为准。</p>
+        ${r.isFund ? buildFeeEditorHtml(r) : ''}
+        <p class="detail-note">年度股息按近 12 个月已实施现金分红 × 当前持股数估算；实际派息金额、除息日与税额以公司公告及券商扣款为准。${r.isFund && !r.hk ? 'A 股基金 / ETF 分红对个人投资者暂不征收个人所得税，按 0% 计税。' : ''}${hasFee ? '基金持有费按当前持仓市值 × 年化综合费率（管理费 + 托管费 + 销售服务费）估算，实际已在基金净值中逐日计提；扣费后净到手为股息扣除持有费后的口径。' : ''}</p>
       </div>
       <div>
         <div class="detail-title">历年每股现金分红 <span class="tag">${r.hk ? '港元' : '人民币'}</span></div>
@@ -882,6 +997,7 @@ function buildDetailHtml(r, ctx) {
         </div>
       </div>
     </div>
+    ${buildPercentileHtml(r)}
   </div>`;
 }
 
@@ -960,7 +1076,7 @@ function pickerMenuHtml(suggestions, emptyText) {
   }
   return suggestions.map((s, i) => `<button type="button" class="picker-item" role="option" data-code="${esc(s.code)}" data-i="${i}">
     <span class="market-badge${s.market === 'HK' ? ' m-hk' : (s.market === 'BJ' ? ' m-bj' : '')}">${esc(MARKET_SHORT[s.market] || s.market)}</span>
-    <span class="picker-item-name">${esc(s.name)}</span>
+    <span class="picker-item-name">${esc(s.name)}</span>${s.isFund ? `<span class="fund-tag">${esc(s.type || 'ETF')}</span>` : ''}
     <span class="picker-item-code">${esc(s.code)}</span>
   </button>`).join('');
 }
@@ -979,9 +1095,9 @@ function resolveExactStock(query) {
   }) || null;
 }
 
-function setupManualForm({ formEl, pickerEl, inputEl, sharesEl, costEl, onAdded, signal }) {
+function setupManualForm({ formEl, pickerEl, inputEl, sharesEl, costEl, onAdded, signal, initialPick }) {
   const menuEl = $('.picker-menu', pickerEl);
-  let selected = null;
+  let selected = initialPick || null;
   let suggestions = [];
   let activeIndex = -1;
   let open = false;
@@ -1185,6 +1301,8 @@ function handleGlobalClick(e) {
   const action = target.dataset.action;
   if (action === 'open-upload') { e.preventDefault(); openUploadModal(); }
   else if (action === 'open-manual') { e.preventDefault(); openManualModal(); }
+  else if (action === 'open-screener') { e.preventDefault(); openScreenerModal(); }
+  else if (action === 'screener-add') { e.preventDefault(); addScreenerToHolding(target.dataset.code); }
   else if (action === 'open-tax') { e.preventDefault(); openTaxModal(); }
   else if (action === 'open-wallets') { e.preventDefault(); openWalletsModal(); }
   else if (action === 'select-wallet') { e.preventDefault(); selectWallet(target.dataset.id); }
@@ -1276,6 +1394,7 @@ function handleChange(e) {
   const field = input.dataset.field;
   const holding = wallet.holdings.find((h) => h.code === code);
   if (!holding) return;
+  let notice = '';
   if (field === 'shares') {
     const value = Math.round(Number(input.value));
     if (!Number.isFinite(value) || value <= 0) {
@@ -1297,9 +1416,48 @@ function handleChange(e) {
       }
       holding.cost = value > 0 ? value : null;
     }
+  } else if (field === 'fee') {
+    const raw = String(input.value || '').trim();
+    if (raw === '') {
+      holding.fee = null;
+    } else {
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value < 0 || value > 10) {
+        toast('年化持有费率格式不正确，请输入 0–10 之间的百分比数值', 'error');
+        render();
+        return;
+      }
+      holding.fee = value;
+    }
+    notice = holding.fee == null ? '已清空手动费率' : `已按年化 ${holding.fee.toFixed(2)}% 重算扣费后收益`;
+  } else if (field === 'mv') {
+    const entry = state.stocks[code];
+    const data = entry && entry.status === 'ok' ? entry.data : null;
+    const price = data ? Number(data.price) : NaN;
+    if (!Number.isFinite(price) || price <= 0) {
+      toast('行情暂不可用，无法按持仓市值折算持股数', 'error');
+      render();
+      return;
+    }
+    const wan = Number(String(input.value || '').trim());
+    if (!Number.isFinite(wan) || wan <= 0) {
+      toast('请输入大于 0 的持仓市值', 'error');
+      render();
+      return;
+    }
+    const nextShares = Math.round((wan * 10000) / price);
+    if (!Number.isFinite(nextShares) || nextShares < 1) {
+      toast('按当前现价折算不足 1 股，请调高持仓市值', 'error');
+      render();
+      return;
+    }
+    holding.shares = nextShares;
+    const cur = (data.market || marketOf(code)) === 'HK' ? 'HKD' : 'CNY';
+    notice = `已按现价折算为 ${nextShares} 股，实际市值 ${fmtMarketValue(nextShares * price, cur)}`;
   }
   saveWallets();
   render();
+  if (notice) toast(notice, 'success');
 }
 
 function handleSubmit(e) {
@@ -1314,6 +1472,11 @@ function handleSubmit(e) {
     toast(`已新建账户「${wallet.name}」，现在添加的持仓会保存到该账户`, 'success');
     const input = $('#walletNewName');
     if (input) input.focus();
+    return;
+  }
+  if (e.target.id === 'screenerForm') {
+    e.preventDefault();
+    runScreener(e.target);
     return;
   }
   if (e.target.id === 'taxForm') {
@@ -1385,7 +1548,12 @@ function normalizeImportedHoldings(rawHoldings, onSkip) {
       return;
     }
     seen.add(code);
-    holdings.push({ code, shares, cost: rawCost != null && Number.isFinite(rawCost) && rawCost > 0 ? rawCost : null });
+    const rawFee = item && item.fee != null && item.fee !== '' ? Number(item.fee) : null;
+    holdings.push({
+      code, shares,
+      cost: rawCost != null && Number.isFinite(rawCost) && rawCost > 0 ? rawCost : null,
+      fee: rawFee != null && Number.isFinite(rawFee) && rawFee >= 0 ? rawFee : null,
+    });
   });
   return holdings;
 }
@@ -1504,6 +1672,8 @@ function renderModal() {
     root.innerHTML = buildTaxModalHtml();
   } else if (state.modal.type === 'wallets') {
     root.innerHTML = buildWalletsModalHtml();
+  } else if (state.modal.type === 'screener') {
+    root.innerHTML = buildScreenerModalHtml();
   }
 }
 
@@ -1524,9 +1694,9 @@ function openUploadModal() {
   if (!state.universeReady && !state.universeLoading) loadUniverse();
 }
 
-function openManualModal() {
+function openManualModal(prefill = null) {
   const wallet = targetWallet();
-  state.modal = { type: 'manual', walletId: wallet ? wallet.id : '' };
+  state.modal = { type: 'manual', walletId: wallet ? wallet.id : '', prefill: prefill || null };
   renderModal();
   if (!state.universeReady && !state.universeLoading) loadUniverse();
 }
@@ -1648,22 +1818,24 @@ function buildWalletsModalHtml() {
 
 /* ============ 手动添加弹窗 / 税率弹窗 ============ */
 function buildManualModalHtml() {
+  const prefill = state.modal && state.modal.prefill;
+  const prefillText = prefill ? `${prefill.name} (${prefill.code})` : '';
   return `<div class="modal-overlay">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="manualModalTitle">
       <div class="modal-head">
         <div class="modal-title-wrap">
           <h2 class="modal-title" id="manualModalTitle">手动添加持仓</h2>
-          <p class="modal-sub">输入股票名称或代码，支持 A 股（6 位代码）与港股（5 位代码）。</p>
+          <p class="modal-sub">输入股票名称或代码，支持 A 股（6 位代码）、港股（5 位代码）以及场内 ETF / LOF。</p>
         </div>
         ${modalCloseBtn()}
       </div>
       <div class="modal-body">
         <form id="manualModalForm" class="modal-form" autocomplete="off" novalidate>
           <div class="field">
-            <label for="manualStock">股票名称或代码</label>
+            <label for="manualStock">股票 / 基金名称或代码</label>
             <div class="picker" data-picker="modal">
               <svg class="icon picker-icon"><use href="#i-search"></use></svg>
-              <input id="manualStock" class="picker-input" type="text" placeholder="例如：贵州茅台、600519、腾讯控股、00700" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false">
+              <input id="manualStock" class="picker-input" type="text" value="${esc(prefillText)}" placeholder="例如：贵州茅台、600519、腾讯控股、00700、510300" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false">
               <div class="picker-menu" role="listbox" hidden></div>
             </div>
           </div>
@@ -1703,8 +1875,12 @@ function bindManualModal() {
     costEl: $('#manualCost'),
     onAdded: handleModalAdd,
     signal: state.manualAbort.signal,
+    initialPick: state.modal && state.modal.prefill,
   });
-  setTimeout(() => { const input = $('#manualStock'); if (input) input.focus(); }, 30);
+  setTimeout(() => {
+    const input = (state.modal && state.modal.prefill) ? $('#manualShares') : $('#manualStock');
+    if (input) input.focus();
+  }, 30);
 }
 
 function buildTaxModalHtml() {
@@ -1753,6 +1929,227 @@ function buildTaxModalHtml() {
       </div>
     </div>
   </div>`;
+}
+
+/* ============ 选股筛选弹窗 ============ */
+const SCREENER_DEFAULT_FORM = {
+  scope: 'a_stock',
+  sort: 'divYield_desc',
+  limit: '30',
+  eval_limit: '60',
+  pct_period: '5y',
+  yield_min: '',
+  yield_max: '',
+  pe_min: '',
+  pe_max: '',
+  pb_min: '',
+  pb_max: '',
+  mcap_min: '',
+  div_pct_min: '',
+  pe_pct_max: '',
+  pb_pct_max: '',
+};
+const SCREENER_SCOPE_LABELS = {
+  a_stock: 'A 股股票',
+  hk_stock: '港股股票',
+  a_fund: 'A 股基金（ETF / LOF）',
+  hk_fund: '港股基金（ETF / REITs）',
+  all: '全部（A 股 + 港股 + 基金）',
+};
+const SCREENER_PERIOD_LABELS = { '1y': '近 1 年', '3y': '近 3 年', '5y': '近 5 年', '10y': '近 10 年' };
+
+function openScreenerModal() {
+  if (state.modal && state.modal.type === 'screener') {
+    renderModal();
+    return;
+  }
+  state.modal = {
+    type: 'screener',
+    form: { ...SCREENER_DEFAULT_FORM },
+    result: null,
+    loading: false,
+    error: '',
+  };
+  renderModal();
+}
+
+function buildScreenerFormHtml(form) {
+  const f = { ...SCREENER_DEFAULT_FORM, ...(form || {}) };
+  const option = (value, label, current) => `<option value="${esc(value)}"${String(current) === String(value) ? ' selected' : ''}>${esc(label)}</option>`;
+  const scopeOpts = Object.entries(SCREENER_SCOPE_LABELS).map(([value, label]) => option(value, label, f.scope)).join('');
+  const sortOpts = [
+    ['divYield_desc', '股息率从高到低'],
+    ['divYield_asc', '股息率从低到高'],
+    ['pe_asc', 'PE 从低到高'],
+    ['pe_desc', 'PE 从高到低'],
+    ['pb_asc', 'PB 从低到高'],
+    ['pb_desc', 'PB 从高到低'],
+    ['mcap_desc', '总市值从大到小'],
+    ['divYieldPct_desc', '股息率分位从高到低'],
+    ['pePct_asc', 'PE 分位从低到高'],
+    ['pbPct_asc', 'PB 分位从低到高'],
+    ['pricePct_asc', '价格分位从低到高'],
+  ].map(([value, label]) => option(value, label, f.sort)).join('');
+  const limitOpts = [['20', '20 只'], ['30', '30 只'], ['50', '50 只'], ['100', '100 只']].map(([value, label]) => option(value, label, f.limit)).join('');
+  const evalOpts = [['30', '前 30 只'], ['60', '前 60 只'], ['100', '前 100 只']].map(([value, label]) => option(value, label, f.eval_limit)).join('');
+  const periodOpts = Object.entries(SCREENER_PERIOD_LABELS).map(([value, label]) => option(value, label, f.pct_period)).join('');
+  const inputIds = {
+    yield_min: 'scrYieldMin', yield_max: 'scrYieldMax',
+    pe_min: 'scrPeMin', pe_max: 'scrPeMax',
+    pb_min: 'scrPbMin', pb_max: 'scrPbMax',
+    mcap_min: 'scrMcapMin', div_pct_min: 'scrDivPctMin',
+    pe_pct_max: 'scrPePctMax', pb_pct_max: 'scrPbPctMax',
+  };
+  const input = (name, placeholder, step = '0.1') => `<input id="${inputIds[name] || ''}" name="${name}" type="number" step="${step}" inputmode="decimal" value="${esc(f[name])}" placeholder="${esc(placeholder)}">`;
+  return `<form id="screenerForm" class="screener-form" autocomplete="off" novalidate>
+    <div class="screener-grid screener-grid-4">
+      <div class="field"><label for="scrScope">市场范围</label><select id="scrScope" name="scope">${scopeOpts}</select></div>
+      <div class="field"><label for="scrSort">排序</label><select id="scrSort" name="sort">${sortOpts}</select></div>
+      <div class="field"><label for="scrLimit">显示数量</label><select id="scrLimit" name="limit">${limitOpts}</select></div>
+      <div class="field"><label for="scrEvalLimit">分位评估上限</label><select id="scrEvalLimit" name="eval_limit">${evalOpts}</select></div>
+    </div>
+    <div class="screener-section-title">当前指标 <span>留空表示不限；PE / PB 仅适用于股票</span></div>
+    <div class="screener-grid screener-grid-4">
+      <div class="field"><label for="scrYieldMin">股息率 ≥ (%)</label>${input('yield_min', '例如 4', '0.1')}</div>
+      <div class="field"><label for="scrYieldMax">股息率 ≤ (%)</label>${input('yield_max', '不限', '0.1')}</div>
+      <div class="field"><label for="scrPeMin">PE ≥</label>${input('pe_min', '不限', '0.1')}</div>
+      <div class="field"><label for="scrPeMax">PE ≤</label>${input('pe_max', '例如 15', '0.1')}</div>
+      <div class="field"><label for="scrPbMin">PB ≥</label>${input('pb_min', '不限', '0.01')}</div>
+      <div class="field"><label for="scrPbMax">PB ≤</label>${input('pb_max', '例如 2', '0.01')}</div>
+      <div class="field"><label for="scrMcapMin">总市值 ≥ (亿)</label>${input('mcap_min', '例如 100', '1')}</div>
+    </div>
+    <div class="screener-section-title">历史分位 <span>0~100，越高代表当前值在历史中越高</span></div>
+    <div class="screener-grid screener-grid-4">
+      <div class="field"><label for="scrPeriod">分位周期</label><select id="scrPeriod" name="pct_period">${periodOpts}</select></div>
+      <div class="field"><label for="scrDivPctMin">股息率分位 ≥ (%)</label>${input('div_pct_min', '例如 70', '0.1')}</div>
+      <div class="field"><label for="scrPePctMax">PE 分位 ≤ (%)</label>${input('pe_pct_max', '例如 30', '0.1')}</div>
+      <div class="field"><label for="scrPbPctMax">PB 分位 ≤ (%)</label>${input('pb_pct_max', '例如 30', '0.1')}</div>
+    </div>
+    <p class="screener-note">说明：股息率、PE、PB 为当前快照；历史分位按所选周期计算。为控制耗时，设置分位条件或按分位排序时，会先按当前指标初筛排序，再对前「分位评估上限」只计算历史分位并筛选；其余情况只对显示数量内的标的计算分位。港股 PE/PB 按财报 EPS_TTM / BPS 与现价近似，基金/ETF 无 PE/PB；A 股基金股息率按近 365 天每份分红 / 现价计算。</p>
+    <div class="screener-form-foot">
+      <span class="foot-note">结果仅供参考，不构成投资建议。</span>
+      <div class="foot-actions">
+        <button class="btn btn-primary" type="submit"><svg class="icon"><use href="#i-search"></use></svg>开始筛选</button>
+      </div>
+    </div>
+  </form>`;
+}
+
+function screenerPctCell(value, kind) {
+  if (value == null || !Number.isFinite(Number(value))) return '<span class="pct-empty">—</span>';
+  const v = Number(value);
+  let tone = 'mid';
+  if (kind === 'divYield') tone = v >= 70 ? 'good' : (v <= 30 ? 'warn' : 'mid');
+  else if (kind === 'pe' || kind === 'pb') tone = v <= 30 ? 'good' : (v >= 70 ? 'warn' : 'mid');
+  return `<span class="pct-badge ${tone}" title="当前值处于历史 ${v.toFixed(1)}% 分位">${v.toFixed(1)}%</span>`;
+}
+
+function buildScreenerResultsHtml(result, loading, error) {
+  if (loading) {
+    return `<div class="screener-state"><span class="spinner"></span><div><strong>正在筛选并计算历史分位…</strong><p>首次加载需要先拉取全市场快照，可能需要十几秒到半分钟；相同条件再次筛选会使用缓存。</p></div></div>`;
+  }
+  if (error) {
+    return `<div class="screener-state is-error"><svg class="icon"><use href="#i-alert"></use></svg><div><strong>筛选失败</strong><p>${esc(error)}</p></div></div>`;
+  }
+  if (!result) {
+    return `<div class="screener-state is-muted"><svg class="icon"><use href="#i-info"></use></svg><div><strong>设置条件后开始筛选</strong><p>可以只按股息率 / PE / PB 筛选，也可以叠加 1/3/5/10 年历史分位条件；支持 A 股、港股以及场内 ETF / LOF。</p></div></div>`;
+  }
+  const items = result.items || [];
+  const periodLabel = SCREENER_PERIOD_LABELS[result.pctPeriod] || result.pctPeriod;
+  const summary = `<div class="screener-summary">
+    <span>快照 <strong>${fmtNum(result.snapshotCount, 0)}</strong> 只</span>
+    <span>当前指标符合 <strong>${fmtNum(result.candidateCount, 0)}</strong> 只</span>
+    <span>已计算分位 <strong>${fmtNum(result.evaluatedCount, 0)}</strong> 只</span>
+    <span>匹配 <strong>${fmtNum(result.matchedCount, 0)}</strong> 只</span>
+    <span class="screener-summary-meta">分位周期：${esc(periodLabel)} · 更新：${esc(result.asOf || '—')}</span>
+  </div>`;
+  if (!items.length) {
+    return summary + `<div class="screener-state is-muted"><svg class="icon"><use href="#i-info"></use></svg><div><strong>没有符合条件的标的</strong><p>可以放宽当前指标或分位条件，或提高「分位评估上限」后再试。</p></div></div>`;
+  }
+  const rows = items.map((it) => {
+    const pct = ((it.percentiles || {}).windows || {})[result.pctPeriod] || {};
+    const currency = it.currency || (it.market === 'HK' ? 'HKD' : 'CNY');
+    const marketLabel = it.market === 'HK' ? '港股' : (it.market === 'BJ' ? '北交所' : 'A股');
+    const typeLabel = it.type === 'STOCK' ? '股票' : (it.type === 'REIT' ? 'REIT' : (it.type === 'LOF' ? 'LOF' : 'ETF'));
+    const yieldText = it.dividendYield == null ? '—' : fmtPct(Number(it.dividendYield) * 100);
+    const yieldCls = it.dividendYield == null ? '' : ' class="scr-yield"';
+    return `<tr>
+      <td><div class="scr-name"><strong>${esc(it.name || it.code)}</strong><span>${esc(it.code)} · ${esc(marketLabel)} · ${esc(typeLabel)}</span></div></td>
+      <td class="num">${fmtPrice(it.price, currency)}</td>
+      <td class="num"${yieldCls}>${yieldText}</td>
+      <td class="num">${fmtNum(it.pe)}</td>
+      <td class="num">${fmtNum(it.pb)}</td>
+      <td class="num">${screenerPctCell(pct.divYield, 'divYield')}</td>
+      <td class="num">${screenerPctCell(pct.pe, 'pe')}</td>
+      <td class="num">${screenerPctCell(pct.pb, 'pb')}</td>
+      <td class="num">${screenerPctCell(pct.price, 'price')}</td>
+      <td class="scr-act"><button class="btn btn-ghost btn-sm" type="button" data-action="screener-add" data-code="${esc(it.code)}" data-name="${esc(it.name || it.code)}">加入持仓</button></td>
+    </tr>`;
+  }).join('');
+  return `${summary}
+    <div class="screener-table-wrap">
+      <table class="screener-table">
+        <thead><tr><th>名称 / 代码</th><th class="num">现价</th><th class="num">股息率</th><th class="num">PE</th><th class="num">PB</th><th class="num">股息率分位</th><th class="num">PE 分位</th><th class="num">PB 分位</th><th class="num">价格分位</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <p class="screener-footnote">分位周期为${esc(periodLabel)}；分位值越高表示当前值在历史中越高。${result.candidateCount > result.evaluatedCount ? `当前指标共 ${result.candidateCount} 只符合，本次对前 ${result.evaluatedCount} 只计算了历史分位。` : ''}</p>`;
+}
+
+function buildScreenerModalHtml() {
+  const modal = state.modal || {};
+  return `<div class="modal-overlay">
+    <div class="modal modal-lg screener-modal" role="dialog" aria-modal="true" aria-labelledby="screenerModalTitle">
+      <div class="modal-head">
+        <div class="modal-title-wrap">
+          <h2 class="modal-title" id="screenerModalTitle">选股筛选
+            <span class="tag tag-gold">股息率 · PE · PB · 历史分位</span>
+          </h2>
+          <p class="modal-sub">按当前指标与近 1/3/5/10 年历史分位动态筛选 A 股、港股与场内基金；结果可直接加入持仓。</p>
+        </div>
+        ${modalCloseBtn()}
+      </div>
+      <div class="modal-body screener-body">
+        ${buildScreenerFormHtml(modal.form)}
+        <div class="screener-results">${buildScreenerResultsHtml(modal.result, modal.loading, modal.error)}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function runScreener(form) {
+  if (!state.modal || state.modal.type !== 'screener') return;
+  const fd = new FormData(form);
+  const formState = {};
+  for (const [key, value] of fd.entries()) formState[key] = String(value);
+  state.modal.form = { ...SCREENER_DEFAULT_FORM, ...formState };
+  state.modal.loading = true;
+  state.modal.error = '';
+  state.modal.result = null;
+  renderModal();
+  const params = new URLSearchParams();
+  Object.entries(state.modal.form).forEach(([key, value]) => {
+    if (value !== '' && value != null) params.set(key, value);
+  });
+  try {
+    const data = await api(`/api/screener?${params.toString()}`);
+    if (state.modal && state.modal.type === 'screener') state.modal.result = data;
+  } catch (err) {
+    if (state.modal && state.modal.type === 'screener') state.modal.error = err.message || '筛选失败';
+  } finally {
+    if (state.modal && state.modal.type === 'screener') {
+      state.modal.loading = false;
+      renderModal();
+    }
+  }
+}
+
+function addScreenerToHolding(code) {
+  const modal = state.modal;
+  const items = (modal && modal.result && modal.result.items) || [];
+  const item = items.find((row) => row.code === code);
+  if (!item) return;
+  openManualModal({ code: item.code, name: item.name || item.code });
 }
 
 /* ============ 截图导入弹窗 ============ */

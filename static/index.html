@@ -35,6 +35,9 @@
     </a>
     <div class="topbar-right">
       <span class="data-pill" id="dataPill"><span class="dot"></span><span id="dataDate">正在连接数据</span></span>
+      <button class="btn btn-ghost btn-sm screener-trigger" type="button" data-action="open-screener" title="按股息率、PE/PB 与历史分位筛选股票和基金">
+        <svg class="icon"><use href="#i-search"></use></svg><span>选股筛选</span>
+      </button>
       <div class="header-actions" id="headerActions" hidden>
         <button class="btn btn-icon" type="button" data-action="refresh" id="refreshBtn" title="刷新行情、分红与汇率">
           <svg class="icon"><use href="#i-refresh"></use></svg><span>刷新</span>
@@ -59,10 +62,11 @@
           <p class="hero-lead">上传一张券商持仓截图，或手动输入股票与股数。自动匹配 A 股、港股最新行情与近 12 个月分红方案，把税前、红利税和税后年度股息一次算清。</p>
           <div class="hero-chips">
             <span class="chip">A 股 + 港股</span>
+            <span class="chip">ETF / LOF</span>
+            <span class="chip">历史分位</span>
+            <span class="chip">指标选股</span>
             <span class="chip">多账户管理</span>
-            <span class="chip">截图识别</span>
             <span class="chip">税后估算</span>
-            <span class="chip">本地保存</span>
           </div>
         </div>
         <div class="hero-art" aria-hidden="true">

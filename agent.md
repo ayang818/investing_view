@@ -16,8 +16,8 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `server.py` | Python 标准库 `ThreadingHTTPServer`；接口 `/api/meta`、`/api/universe`、`/api/stock?code=&refresh=1`、`POST /api/ocr`；托管 `static/` 静态文件。`QuietHTTPServer` 为去噪子类。`BASE_DIR` / `STATIC_DIR` 为全局变量，桌面版会重写。 |
-| `market.py` | 股票列表、行情、汇率、A/港股分红抓取与 TTM/年度股息计算、缓存。 |
+| `server.py` | Python 标准库 `ThreadingHTTPServer`；接口 `/api/meta`、`/api/universe`、`/api/stock?code=&refresh=1`、`/api/screener`、`POST /api/ocr`；托管 `static/` 静态文件。`QuietHTTPServer` 为去噪子类。`BASE_DIR` / `STATIC_DIR` 为全局变量，桌面版会重写。 |
+| `market.py` | 股票列表、行情、汇率、A/港股分红抓取与 TTM/年度股息计算、选股筛选快照/历史分位、缓存。 |
 | `ocr_holdings.py` | RapidOCR 持仓截图识别：识别股票名称/代码/股数/成本，返回预览行。 |
 | `static/index.html` | 页面骨架：顶栏、空状态引导、示例按钮、页脚（含导出/导入备份）。 |
 | `static/app.js` | 全部前端逻辑：状态、本地存储、接口调用、组合计算、渲染、弹窗、OCR 预览编辑、备份导出/导入。无构建步骤。 |
@@ -57,7 +57,7 @@ python desktop.py
 数据在该浏览器访问 `http://127.0.0.1:8000` 的 localStorage 里，与桌面版独立。两边可通过页脚「导出持仓备份 / 导入备份」迁移（新版 JSON：`{app, version: 2, exportedAt, activeWalletId, wallets: [{id, name, holdings, tax}], holdings, tax}`，其中顶层 `holdings`/`tax` 为兼容旧版的当前账户镜像；导入同时兼容旧版 v1 备份）。
 
 ### localStorage 键名与结构（`static/app.js` 顶部）
-- `dividend_wallets_v1`：`{ version: 1, activeId: "all" | "<walletId>", wallets: [{ id, name, holdings: [{ code, shares, cost }], tax: { a, hk } }] }`（多账户主存储；首次启动若不存在，会从旧键 `dividend_holdings_v1` + `dividend_tax_v1` 自动迁移为「默认账户」，旧键保留不删）
+- `dividend_wallets_v1`：`{ version: 1, activeId: "all" | "<walletId>", wallets: [{ id, name, holdings: [{ code, shares, cost, fee }], tax: { a, hk } }] }`（多账户主存储；`fee` 为可选的手动覆盖年化持有费率 %，null/缺省则用后端自动费率；首次启动若不存在，会从旧键 `dividend_holdings_v1` + `dividend_tax_v1` 自动迁移为「默认账户」，旧键保留不删）
 - `dividend_holdings_v1` / `dividend_tax_v1`：旧版单钱包数据，仅用于迁移兼容，不再写入
 - `dividend_universe_v2`：股票列表缓存（带日期，当天有效）
 - 税率：小数；A 股可选 0 / 0.10 / 0.20；港股可选 0 / 0.20；每个账户独立保存。
@@ -98,7 +98,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 ## 6. 关键实现与易踩坑点
 
 ### 数据源（`market.py`）
-- A 股列表：新浪 `Market_Center.getHQNodeData`（node=hs_a，并行分页），东方财富为备；港股列表：新浪 `HK_StockService.getHKStockList` 取代码 + `hq.sinajs.cn` 批量取中文简称（过滤 `code < 10000` 且非 `04` 开头）。
+- A 股列表：新浪 `Market_Center.getHQNodeData`（node=hs_a，并行分页），东方财富为备；A 股基金列表：新浪同一接口 `node=etf_hq_fund`（ETF）与 `node=lof_hq_fund`（LOF），行内带 `isFund: true`、`type: "ETF"/"LOF"`；港股列表：新浪 `HK_StockService.getHKStockList` 取代码 + `hq.sinajs.cn` 批量取中文简称（过滤 `code < 10000` 且非 `04` 开头）。
+- A 股基金分红：天天基金 F10 `https://fundf10.eastmoney.com/fhsp_{code}.html` 解析分红送配表格（每 10 份派现金 → 每股）；港股 ETF 分红：东方财富港股分红为空时回退 Yahoo Finance chart `events=div`，并按 `meta.instrumentType == "ETF"` 识别基金。
+- A 股基金费率：天天基金 F10 基本概况 `https://fundf10.eastmoney.com/jbgk_{code}.html` 解析管理费率、托管费率、销售服务费率（年化 %），`get_fund_fee_cached` 内存 + 磁盘缓存（`fund_fees.json`，7 天），随 `/api/stock` 以 `fee: {management, custody, salesService, total, source}` 返回；港股 ETF 无自动费率（`fee: null`）。
+- 历史分位：价格历史优先 Yahoo Finance 日线（A 股 / 港股 / ETF 通用），不足时依次回退新浪日线（约 1023 日，支持 LOF）、腾讯前复权日线、东方财富 K 线；A 股 PE/PB 取东方财富 `RPT_VALUEANALYSIS_DET` 每日估值（约 2018 年起）；港股 PE/PB 按 `RPT_HKF10_FN_MAININDICATOR` 的 `EPS_TTM`/`BPS` 与价格近似；股息率分位按 TTM 每股分红 / 收盘价滚动计算；基金 / ETF 不提供个股 PE/PB 分位，提供股息率与价格分位。
+- 选股筛选：`market.get_screener_snapshot(scope)` 生成并磁盘缓存 12 小时全市场快照（`screener_*.json`，缓存带版本号 `_SCREENER_CACHE_VERSION`，改字段时递增）。A 股股票/基金价格、PE/PB、股息率来自腾讯批量行情 `qt.gtimg.cn`（A 股字段 39=PE、46=PB、44=市值亿、64=股息率%；港股 39=PE、47=股息率%、63=类型 GP/GP-FUND）；A 股基金 TTM 每份分红来自天天基金分红列表接口 `funddataIndex_Interface.aspx?dt=8&year=YYYY`（按除息日近 365 天累计）；港股 PE/PB 用 `RPT_HKF10_FN_MAININDICATOR` 批量取最近一期 EPS_TTM/BPS；港股 ETF/REITs 分红用 Yahoo chart（近 400 天）计算 TTM。`screen_stocks(params)` 先按当前指标过滤排序，再对前 `eval_limit` 只（默认 60，最大 120）调用 `get_stock` 计算历史分位，支持 1/3/5/10 年分位条件与排序；`scope=all` 会并行合并四类快照。
 - 行情：新浪 `hq.sinajs.cn` 为主，东方财富 `push2.eastmoney.com/api/qt/stock/get` 为备（A 股 secid 前缀 `1.`/`0.`，港股 `116.`+5 位代码）。
 - 汇率：新浪 `fx_shkdcnh` / `fx_susdcnh` 为主，东方财富 `133.HKDCNH` / `133.USDCNH` 为备，静态兜底 0.9 / 7.1。
 - A 股分红：东方财富 `RPT_SHAREBONUS_DET`，`PRETAX_BONUS_RMB` 是每 10 股税前派现，`dps = /10`；按 `EX_DIVIDEND_DATE` 近 365 天计算 TTM。
@@ -119,12 +123,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 识别依赖截图版式；改动解析逻辑后务必用这两张图及真实截图回归。
 
 ### 前端（`static/app.js`）
-- 计算全在前端：`calcPortfolio()` 按当前视图（`activeWalletId === 'all'` 聚合全部账户，或单个账户）产出 `rows / totals / walletStats / walletGroups / yearTotals / composition`；行数据含 `key（walletId:code）、walletId、walletName、grossCny、taxCny、netCny、mvNative、mvCny、netYield、grossYield、costYieldNet、annualMap` 等。`expanded` 用 `key`，编辑/删除持仓通过 `data-wallet` + `data-code` 定位账户。
+- 计算全在前端：`calcPortfolio()` 按当前视图（`activeWalletId === 'all'` 聚合全部账户，或单个账户）产出 `rows / totals / walletStats / walletGroups / yearTotals / composition`；行数据含 `key（walletId:code）、walletId、walletName、grossCny、taxCny、netCny、mvNative、mvCny、netYield、grossYield、costYieldNet、annualMap` 等。基金额外有 `feeRate（年化 %，手动 holding.fee 优先于 data.fee.total）、feeSource、annualFeeNative（市值 × 费率）、netAfterFeeNative / netAfterFeeCny / netAfterFeeYield`；`totals` 另含 `feeCny、netAfterFeeCny、netAfterFeeYield、fundFeeCount`。`expanded` 用 `key`，编辑/删除持仓通过 `data-wallet` + `data-code` 定位账户。
 - 聚合视图下：汇总卡片为全部账户合计；`账户总览` 卡片展示每个账户的税后年度股息、市值、占比并可点击下钻；持仓明细按账户分组并显示分组小计；股息构成按股票代码跨账户合并；同一只股票可同时存在于多个账户。
 - 主口径为税后人民币：汇总、构成图、历年图、明细合计全部用税后；表格内单只股票金额用本币（¥ / HK$），港股同时给折合人民币。
-- 「持仓市值」列：`fmtMarketValue(value, currency)` 在 ≥1 万时显示「x.xx 万」，否则精确到分；港股副行显示人民币折算；展开明细显示精确本币金额与人民币折算。
+- 「持仓市值」列：行内输入框以「万」为单位直接编辑（`data-field="mv"`），提交后按现价折算持股数并四舍五入到整数股（不足 1 股报错），随后按新持股数重算市值、股息与成本股息率，toast 提示折算股数与实际市值；无现价时退化为纯文本展示。`fmtMarketValue(value, currency)` 在 ≥1 万时显示「x.xx 万」，否则精确到分；港股副行显示人民币折算；展开明细显示精确本币金额与人民币折算。
 - 表格为 8 列（股票 / 持股数 / 现价·成本 / 持仓市值 / 近12月每股分红 / 税后股息率 / 年度股息（税后）/ 操作），桌面端列宽按 800px 内容宽度调过，调整列或文案时注意 1280px 宽度下不能溢出；≤800px 自动切换为卡片布局。
-- 表格内持股数、成本价均可直接编辑（`data-field="shares"` / `data-field="cost"`，`handleChange` 处理）；成本输入框不要削弱虚线可编辑提示。
+- 表格内持股数、成本价、持仓市值均可直接编辑（`data-field="shares"` / `data-field="cost"` / `data-field="mv"`，`handleChange` 处理）；成本与市值输入框不要削弱虚线可编辑提示。
 - OCR 预览的股票下拉通过全局 `input`/`focusin`/`mousedown`/`keydown` 委托处理，改选择器时注意 `closeOcrMenus()` 在点击外部时关闭。
 - 导出/导入：`exportData()` 用 Blob + `<a download>`；桌面版由 pywebview 弹「另存为」保存。`handleImportFile()` 读取 JSON，兼容多账户 v2 与旧版 v1 备份，校验/规范化代码、账户内去重，替换全部账户与税率（不弹 `confirm`，通过 toast 提示结果）。
 
