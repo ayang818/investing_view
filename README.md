@@ -25,7 +25,10 @@
 
 ## 下载安装（macOS）
 
-- 推送到 `main`（改动源码、`static/`、`assets/`、依赖或打包脚本时）或推送 `v*` 标签会自动触发云端构建，也可以在 GitHub 仓库的 **Actions → Build macOS App → Run workflow** 手动触发；构建完成后在运行记录的 Artifacts 中下载 `DividendLedger-macOS`（内含 `DividendLedger-<版本>-macOS-arm64.dmg`）。
+- 推送到 `main`（改动源码、`static/`、`assets/`、依赖或打包脚本时）或推送 `v*` 标签会自动触发云端构建（**Windows 安装包与 macOS DMG 一起打包**），也可以在 GitHub 仓库的 **Actions → Build Desktop Apps → Run workflow** 手动触发。
+- 构建完成后在运行记录的 Artifacts 中下载：
+  - `DividendLedger-Windows`：内含 `DividendLedger-Setup-<版本>.exe`；
+  - `DividendLedger-macOS`：内含 `DividendLedger-<版本>-macOS-arm64.dmg`。
 - 有 Mac 时也可在源码目录执行 `./build_mac.sh <版本>` 本地构建（见下文）。
 - 打开 DMG 后将「股息簿」拖入 Applications，**无需预装 Python**。
 - 安装包为 ad-hoc 签名、未做 Apple 公证，首次启动请在 Finder 中右键应用选择「打开」，或执行：
