@@ -785,7 +785,7 @@ function buildWalletOverviewHtml(ctx) {
 function buildHoldingRow(r) {
   const cur = r.currency;
   const avatar = `<span class="stock-avatar${r.hk ? ' hk' : ''}" aria-hidden="true">${esc((r.name || r.code).replace(/^\*?ST/, '').slice(0, 1) || '股')}</span>`;
-  const nameHtml = `<div class="stock-meta"><div class="stock-name-line"><span class="stock-name" title="${esc(r.name)}">${esc(r.name)}</span>${r.isFund ? `<span class="fund-tag">${esc(r.fundType || 'ETF')}</span>` : ''}</div><div class="stock-sub">${esc(r.code)} · ${esc(MARKET_LABEL[r.market] || r.market)}</div></div>`;
+  const nameHtml = `<div class="stock-meta"><div class="stock-name-line"><span class="stock-name" title="${esc(r.name)}">${esc(r.name)}</span></div><div class="stock-sub">${esc(r.code)} · ${esc(MARKET_LABEL[r.market] || r.market)}${r.isFund ? `<span class="fund-tag">${esc(r.fundType || 'ETF')}</span>` : ''}</div></div>`;
 
   if (r.status === 'error') {
     return `<div class="ht-row row-error" data-code="${r.code}" data-wallet="${esc(r.walletId)}" style="grid-template-columns:minmax(0,1fr) auto">

@@ -436,9 +436,10 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
 .stock-avatar { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; flex: none; font-family: var(--font-serif); font-size: 17px; font-weight: 700; color: var(--green); background: var(--green-soft); border: 1px solid rgba(46, 109, 87, .13); }
 .stock-avatar.hk { color: #845c19; background: var(--gold-soft); border-color: rgba(173, 127, 45, .16); }
 .stock-meta { min-width: 0; }
-.stock-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.stock-name { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stock-name-line { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.stock-name { font-size: 14.5px; font-weight: 700; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
 .stock-sub { margin-top: 2px; font-size: 11.5px; color: var(--muted); font-family: var(--font-num); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stock-sub .fund-tag { height: 16px; margin-left: 4px; padding: 0 5px; font-size: 9.5px; vertical-align: 1px; }
 .cell-label { display: none; }
 .cost-edit { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
 .cost-cur { font-size: 11px; color: var(--muted); }
@@ -888,7 +889,7 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
   .right-col .panel { height: 100%; }
   .summary-card { grid-template-columns: 1fr; gap: 22px; }
   .summary-stats { width: 100%; }
-  .ht-head, .ht-row { grid-template-columns: minmax(126px, 1.4fr) 92px 104px 104px 112px 66px 134px 66px; gap: 7px; }
+  .ht-head, .ht-row { grid-template-columns: minmax(160px, 1.45fr) 88px 96px 98px 104px 66px 122px 62px; gap: 7px; }
 }
 @media (max-width: 960px) {
   .hero { grid-template-columns: 1fr; gap: 30px; padding-top: 22px; }
