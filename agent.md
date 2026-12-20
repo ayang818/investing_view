@@ -26,7 +26,7 @@
 | `desktop.py` | 桌面版入口（Windows / macOS）：单实例、本地服务、pywebview 窗口、数据目录、日志、关闭清理。 |
 | `build_app.ps1` | Windows 一键打包（PyInstaller onedir）并可 `-Install` 安装到本机 + 创建桌面/开始菜单快捷方式。 |
 | `build_mac.sh` | macOS 一键打包脚本（仅能在 macOS 上运行）：生成 `dist/DividendLedger.app`、ad-hoc 签名与 `dist/release/DividendLedger-<版本>-macOS-<arch>.dmg`。 |
-| `.github/workflows/build-macos.yml` | GitHub Actions macOS 构建流水线（`workflow_dispatch` / `v*` 标签触发），上传 DMG artifact。 |
+| `.github/workflows/build-macos.yml` | GitHub Actions macOS 构建流水线（推送到 `main` 且改动源码/静态资源/依赖/打包脚本、`v*` 标签、`workflow_dispatch` 均可触发），上传 DMG artifact。 |
 | `packaging/make_icon.py` | 用 Pillow 生成 `assets/app.ico`、`assets/app.icns`、`assets/app-icon.png`、`assets/app-preview.png`。 |
 | `requirements.txt` | OCR + 桌面版运行/打包依赖。 |
 | `build/`、`dist/`、`__pycache__/` | 构建产物/缓存，不要手改，可由 `build_app.ps1` 重新生成。 |
@@ -93,7 +93,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 
 - **PyInstaller 不支持跨平台**：macOS 的 `.app` / DMG 必须在 macOS 上构建（本机 Mac 或 GitHub Actions 的 `macos-14` Apple Silicon runner）。
 - 本机构建：`python3 -m pip install -r requirements.txt && ./build_mac.sh 1.0.0`（`PYTHON=/path/to/python3` 可指定解释器）。
-- 云端构建：在 GitHub 仓库 Actions 中运行 `Build macOS App`（或推送 `v*` 标签），从运行记录的 Artifacts 下载 `DividendLedger-macOS`。
+- 云端构建：推送到 `main`（命中 workflow 的 paths 过滤）或推送 `v*` 标签会自动触发；也可在 GitHub 仓库 Actions 中手动运行 `Build macOS App`。完成后从运行记录的 Artifacts 下载 `DividendLedger-macOS`。
 - 脚本使用 `--windowed --name DividendLedger --icon assets/app.icns --hidden-import webview.platforms.cocoa`，把 Info.plist 的显示名改为「股息簿」，并做 ad-hoc 签名（`codesign --sign -`）；首次打开需右键「打开」或移除 quarantine 属性。
 - macOS 用户数据在 `~/Library/Application Support/DividendLedger/`，覆盖升级 `.app` 不影响该目录。
 - 改动依赖或新增静态资源时，同步更新 `build_mac.sh` 的 `--hidden-import` / `--add-data` 与 `build_app.ps1`。

@@ -8,6 +8,15 @@ on:
         required: false
         default: '1.0.0'
   push:
+    branches:
+      - main
+    paths:
+      - '*.py'
+      - 'static/**'
+      - 'assets/**'
+      - 'requirements.txt'
+      - 'build_mac.sh'
+      - '.github/workflows/build-macos.yml'
     tags:
       - 'v*'
 
@@ -34,8 +43,13 @@ jobs:
 
       - name: 打包 macOS 应用与 DMG
         env:
-          VERSION: ${{ inputs.version || github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
+          VERSION="${INPUT_VERSION:-}"
+          if [ -z "$VERSION" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${VERSION:-1.0.0}"
           VERSION="${VERSION#v}"
           chmod +x build_mac.sh
           ./build_mac.sh "$VERSION"
