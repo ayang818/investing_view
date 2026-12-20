@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""生成桌面版应用图标（assets/app.ico 与 assets/app-icon.png）。"""
+"""生成桌面版应用图标（assets/app.ico、assets/app.icns 与 assets/app-icon.png）。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,16 @@ SIZE = 1024
 
 
 def pick_font(size: int) -> ImageFont.FreeTypeFont:
-    for path in (r"C:\Windows\Fonts\simsun.ttc", r"C:\Windows\Fonts\STZHONGS.TTF", r"C:\Windows\Fonts\msyhbd.ttc"):
+    candidates = (
+        r"C:\Windows\Fonts\simsun.ttc",
+        r"C:\Windows\Fonts\STZHONGS.TTF",
+        r"C:\Windows\Fonts\msyhbd.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc",
+    )
+    for path in candidates:
         if os.path.exists(path):
             try:
                 return ImageFont.truetype(path, size=size)
@@ -67,8 +76,9 @@ def main():
     base.resize((512, 512), Image.LANCZOS).save(os.path.join(ASSETS, "app-icon.png"))
     sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
     base.save(os.path.join(ASSETS, "app.ico"), format="ICO", sizes=sizes)
+    base.save(os.path.join(ASSETS, "app.icns"), format="ICNS")
     base.resize((256, 256), Image.LANCZOS).save(os.path.join(ASSETS, "app-preview.png"))
-    print("icon written:", os.path.join(ASSETS, "app.ico"))
+    print("icon written:", os.path.join(ASSETS, "app.ico"), os.path.join(ASSETS, "app.icns"))
 
 
 if __name__ == "__main__":

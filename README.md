@@ -15,7 +15,7 @@
 - **选股筛选**：顶部「选股筛选」可按市场范围（A 股股票、港股股票、A 股 ETF/LOF、港股 ETF/REITs、全部）动态筛选；支持当前股息率、PE、PB、市值区间，以及近 1/3/5/10 年股息率/PE/PB 历史分位条件与排序；结果可直接「加入持仓」。为控制耗时，分位筛选会先按当前指标初筛排序，再对前 N 只计算历史分位（可选前 30/60/100 只），全市场快照缓存 12 小时。
 - **持仓直接编辑**：表格内可直接改持股数、成本价与持仓市值（单位：万）；改持仓市值会按现价折算持股数并取整到股，便于按资金金额快速搭配仓位。
 - **本地数据**：持仓与税率保存在本机，无需注册登录；页脚支持「导出持仓备份 / 导入备份」。
-- **Windows 桌面版**：原生窗口（WebView2），自动启动本地服务，关闭窗口自动退出。
+- **Windows / macOS 桌面版**：原生窗口（Windows 使用 WebView2，macOS 使用系统 WebKit），自动启动本地服务，关闭窗口自动退出。
 
 ## 下载安装（Windows）
 
@@ -23,14 +23,22 @@
 2. 双击安装（按用户安装，**无需管理员权限，无需预装 Python**；支持 Windows 10/11 x64）。
 3. 安装完成后从桌面或开始菜单打开「股息簿」。
 
+## 下载安装（macOS）
+
+- 在 GitHub 仓库的 **Actions → Build macOS App → Run workflow** 手动构建（推送 `v*` 标签也会自动触发），构建完成后在运行记录的 Artifacts 中下载 `DividendLedger-<版本>-macOS-arm64.dmg`。
+- 有 Mac 时也可在源码目录执行 `./build_mac.sh <版本>` 本地构建（见下文）。
+- 打开 DMG 后将「股息簿」拖入 Applications，**无需预装 Python**。
+- 安装包为 ad-hoc 签名、未做 Apple 公证，首次启动请在 Finder 中右键应用选择「打开」，或执行：
+  `xattr -dr com.apple.quarantine /Applications/DividendLedger.app`。
+
 也可以下载源码后自行构建（见下文）。
 
 ## 数据与隐私
 
-- 持仓、税率假设保存在 `%LOCALAPPDATA%\DividendLedger\webview\`，不会上传到云端。
+- 持仓、税率假设保存在 `%LOCALAPPDATA%\DividendLedger\webview\`（macOS 为 `~/Library/Application Support/DividendLedger/webview/`），不会上传到云端。
 - 行情、分红方案、汇率与股票列表来自新浪、东方财富等公开数据接口；查询时只发送股票代码，不发送完整持仓或截图。
 - 截图 OCR 使用本地 RapidOCR 模型推理。
-- 卸载默认保留用户数据；清理 `%LOCALAPPDATA%\DividendLedger` 或重装系统会丢失本地持仓，建议定期导出备份。
+- 卸载默认保留用户数据；清理 `%LOCALAPPDATA%\DividendLedger`（macOS 为 `~/Library/Application Support/DividendLedger`）或重装系统会丢失本地持仓，建议定期导出备份。
 
 ## 开发与构建
 
@@ -52,6 +60,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 
 # 生成 Windows 独立安装程序（需要 Inno Setup 6）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_installer.ps1 -Version 1.0.0
+
+# macOS 打包（只能在 Mac 上执行；生成 dist/DividendLedger.app 与 DMG）
+python -m pip install -r requirements.txt
+./build_mac.sh 1.0.0
 ```
 
 给后续 Agent / 开发者的完整交接说明（架构、数据位置、更新与发版流程）见 [agent.md](agent.md)。

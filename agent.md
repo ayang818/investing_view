@@ -10,7 +10,7 @@
 - 多账户（钱包）：可新建多个账户分别保存持仓与税率假设（如 A 股账户、港股通、香港券商）；顶部账户栏可切换单账户，或选择「全部账户」查看跨账户聚合汇总（汇总卡片、账户总览卡片、分账户持仓分组、跨账户合并的股息构成）。
 - 计算口径：近 12 个月已实施现金分红（TTM）× 持股数，折算为人民币；默认扣除红利税（A 股 10%、港股通 20%，可在页面「税负假设」中切换），默认展示税后口径。
 - 展示：汇总卡片（税后年度股息、税前、预估红利税、综合税负、税后组合股息率、总市值、月均税后股息）、持仓明细（含单股市值、成本、TTM 每股分红、税后股息率、税后年度股息，可展开明细）、年度股息构成图、历年股息图。
-- 桌面 App：原生窗口（pywebview + Edge WebView2），自动启动本机 HTTP 服务，关闭窗口自动停止服务。
+- 桌面 App：原生窗口（Windows 用 pywebview + Edge WebView2，macOS 用 pywebview + Cocoa/WKWebView），自动启动本机 HTTP 服务，关闭窗口自动停止服务。
 
 ## 2. 文件地图
 
@@ -23,9 +23,11 @@
 | `static/app.js` | 全部前端逻辑：状态、本地存储、接口调用、组合计算、渲染、弹窗、OCR 预览编辑、备份导出/导入。无构建步骤。 |
 | `static/styles.css` | 全部样式与响应式断点（1279 / 960 / 800 / 520px）。 |
 | `static/sample-holdings.png`、`sample-holdings-hk.png` | A 股、港股示例持仓截图，用于 OCR 自测与空状态示例。 |
-| `desktop.py` | 桌面版入口：单实例、本地服务、pywebview 窗口、数据目录、日志、关闭清理。 |
-| `build_app.ps1` | 一键打包（PyInstaller onedir）并可 `-Install` 安装到本机 + 创建桌面/开始菜单快捷方式。 |
-| `packaging/make_icon.py` | 用 Pillow 生成 `assets/app.ico`、`assets/app-icon.png`、`assets/app-preview.png`。 |
+| `desktop.py` | 桌面版入口（Windows / macOS）：单实例、本地服务、pywebview 窗口、数据目录、日志、关闭清理。 |
+| `build_app.ps1` | Windows 一键打包（PyInstaller onedir）并可 `-Install` 安装到本机 + 创建桌面/开始菜单快捷方式。 |
+| `build_mac.sh` | macOS 一键打包脚本（仅能在 macOS 上运行）：生成 `dist/DividendLedger.app`、ad-hoc 签名与 `dist/release/DividendLedger-<版本>-macOS-<arch>.dmg`。 |
+| `.github/workflows/build-macos.yml` | GitHub Actions macOS 构建流水线（`workflow_dispatch` / `v*` 标签触发），上传 DMG artifact。 |
+| `packaging/make_icon.py` | 用 Pillow 生成 `assets/app.ico`、`assets/app.icns`、`assets/app-icon.png`、`assets/app-preview.png`。 |
 | `requirements.txt` | OCR + 桌面版运行/打包依赖。 |
 | `build/`、`dist/`、`__pycache__/` | 构建产物/缓存，不要手改，可由 `build_app.ps1` 重新生成。 |
 
@@ -45,7 +47,7 @@ python desktop.py
 ## 4. 用户数据在哪里（非常重要）
 
 ### 桌面版
-- 数据目录：`%LOCALAPPDATA%\DividendLedger\`
+- 数据目录：Windows 为 `%LOCALAPPDATA%\DividendLedger\`，macOS 为 `~/Library/Application Support/DividendLedger/`（日志、缓存、WebView 存储、端口设置结构相同）。以下以 Windows 路径为例：
   - `webview\EBWebView\`：App 的 WebView2 本地存储（**持仓、税率、股票列表缓存都在这里**）。
   - `cache\`：后端行情/股票列表缓存（桌面版通过环境变量 `DIVIDEND_CACHE_DIR` 指向这里；浏览器开发模式默认在 `%TEMP%\stock_dividend_cache`）。
   - `logs\app.log`：桌面版日志，排查启动失败先看这里。
@@ -86,6 +88,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 用户数据目录 `%LOCALAPPDATA%\DividendLedger` 不受影响。
 
 4. 从桌面快捷方式启动，做一次回归检查：空状态、加载示例、添加持仓、切换税率、展开明细、OCR 示例图、导出/导入备份、关闭窗口后服务停止（端口释放）。
+
+### macOS 打包（`build_mac.sh`）
+
+- **PyInstaller 不支持跨平台**：macOS 的 `.app` / DMG 必须在 macOS 上构建（本机 Mac 或 GitHub Actions 的 `macos-14` Apple Silicon runner）。
+- 本机构建：`python3 -m pip install -r requirements.txt && ./build_mac.sh 1.0.0`（`PYTHON=/path/to/python3` 可指定解释器）。
+- 云端构建：在 GitHub 仓库 Actions 中运行 `Build macOS App`（或推送 `v*` 标签），从运行记录的 Artifacts 下载 `DividendLedger-macOS`。
+- 脚本使用 `--windowed --name DividendLedger --icon assets/app.icns --hidden-import webview.platforms.cocoa`，把 Info.plist 的显示名改为「股息簿」，并做 ad-hoc 签名（`codesign --sign -`）；首次打开需右键「打开」或移除 quarantine 属性。
+- macOS 用户数据在 `~/Library/Application Support/DividendLedger/`，覆盖升级 `.app` 不影响该目录。
+- 改动依赖或新增静态资源时，同步更新 `build_mac.sh` 的 `--hidden-import` / `--add-data` 与 `build_app.ps1`。
 
 ### 修改类型对应的注意事项
 - **改前端（`static/` 下已有文件）**：直接改，重新打包即可；无需构建工具。
@@ -133,11 +144,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 导出/导入：`exportData()` 用 Blob + `<a download>`；桌面版由 pywebview 弹「另存为」保存。`handleImportFile()` 读取 JSON，兼容多账户 v2 与旧版 v1 备份，校验/规范化代码、账户内去重，替换全部账户与税率（不弹 `confirm`，通过 toast 提示结果）。
 
 ### 桌面壳（`desktop.py`）
-- 仅 Windows；依赖 Edge WebView2 Runtime（Win10/11 通常自带）。
-- 单实例：命名互斥体 `Local\DividendLedger.SingleInstance`；重复启动会尝试聚焦已打开窗口（按窗口标题 `股息簿`）。
+- Windows：依赖 Edge WebView2 Runtime（Win10/11 通常自带），`gui="edgechromium"`，单实例用命名互斥体 `Local\DividendLedger.SingleInstance`，重复启动会尝试聚焦已打开窗口（按窗口标题 `股息簿`），窗口尺寸用 `SystemParametersInfoW(SPI_GETWORKAREA)`。
+- macOS：使用系统 WebKit（pywebview Cocoa 后端，依赖 `requirements.txt` 里的 `pywebview` 自动拉取的 pyobjc），`gui="cocoa"`，单实例用 `~/Library/Application Support/DividendLedger/app.lock` 上的 `fcntl.flock` 文件锁，错误提示用 `osascript`，窗口尺寸用 `NSScreen.visibleFrame()`；数据目录为 `~/Library/Application Support/DividendLedger/`。
 - 启动顺序：日志 → 数据目录/缓存 → 单实例检查 → 选端口/启服务 → 后台 `_warm_up()` → 创建窗口 → `webview.start(...)` 阻塞 → 窗口关闭后 `shutdown()` 服务并退出。
 - 窗口尺寸取工作区 92%、上限 1480×940，并居中（按逻辑像素，避免超出屏幕）。
-- 出错时会写入 `%LOCALAPPDATA%\DividendLedger\logs\app.log`，并尝试弹系统错误框。
+- 出错时会写入数据目录下的 `logs/app.log`，并尝试弹系统错误框。改平台相关代码时，Windows / macOS 分支都要保留，不要引入顶层 `ctypes.wintypes` 导入（非 Windows 平台会失败）。
 
 ## 7. 排查清单
 
@@ -165,6 +176,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 - 版本号规则：`v主版本.次版本.修订号`，首个正式版为 `v1.0.0`。
 - 发布产物（不要提交到 Git，只作为 Release 资产上传）：
   - `dist\release\DividendLedger-Setup-<version>.exe`（Inno Setup 独立安装程序，按用户安装，无需管理员权限，无需预装 Python）。
+  - `dist/release/DividendLedger-<version>-macOS-<arch>.dmg`（macOS 应用镜像，需在 macOS 或 GitHub Actions 上构建）。
 - 安装程序源码：`installer\DividendLedger.iss`；编译脚本：`build_installer.ps1 -Version 1.0.0`。
 - 安装程序默认安装到 `%LOCALAPPDATA%\Programs\DividendLedger`（与 `build_app.ps1 -Install` 一致），因此覆盖升级不会丢用户数据；卸载默认保留 `%LOCALAPPDATA%\DividendLedger` 下的用户数据。
 
