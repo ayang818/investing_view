@@ -77,8 +77,8 @@ jobs:
           path: dist/release/DividendLedger-Setup-*.exe
 
   build-macos:
-    # macos-14 为 Apple Silicon（arm64）托管运行器
-    runs-on: macos-14
+    # macos-latest 为 GitHub 托管的最新 Apple Silicon（arm64）运行器
+    runs-on: macos-latest
     steps:
       - name: 拉取源码
         uses: actions/checkout@v4

@@ -91,7 +91,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
 
 ### macOS 打包（`build_mac.sh`）
 
-- **PyInstaller 不支持跨平台**：macOS 的 `.app` / DMG 必须在 macOS 上构建（本机 Mac 或 GitHub Actions 的 `macos-14` Apple Silicon runner）。
+- **PyInstaller 不支持跨平台**：macOS 的 `.app` / DMG 必须在 macOS 上构建（本机 Mac 或 GitHub Actions 的 `macos-latest` Apple Silicon runner；`macos-14` 标签在当前托管环境已不可用，不要改回去）。
 - 本机构建：`python3 -m pip install -r requirements.txt && ./build_mac.sh 1.0.0`（`PYTHON=/path/to/python3` 可指定解释器）。
 - 云端构建（Windows + macOS 一起打包）：推送到 `main`（命中 workflow 的 paths 过滤）或推送 `v*` 标签会自动触发；也可在 GitHub 仓库 Actions 中手动运行 `Build Desktop Apps`。完成后从运行记录的 Artifacts 下载 `DividendLedger-Windows`（Setup exe）与 `DividendLedger-macOS`（DMG）。Windows 任务运行在 `windows-latest`，会重新执行 `build_app.ps1` 与 `build_installer.ps1`，若 runner 未预装 Inno Setup 会自动 `choco install innosetup`。
 - 脚本使用 `--windowed --name DividendLedger --icon assets/app.icns --hidden-import webview.platforms.cocoa`，把 Info.plist 的显示名改为「股息簿」，并做 ad-hoc 签名（`codesign --sign -`）；首次打开需右键「打开」或移除 quarantine 属性。
