@@ -4,6 +4,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
+ROOT="$(pwd)"
 
 VERSION="${1:-1.0.0}"
 PYTHON_BIN="${PYTHON:-python3}"
@@ -25,19 +26,19 @@ fi
 echo "==> 使用 PyInstaller 打包 macOS 应用（${ARCH}）..."
 "$PYTHON_BIN" -m PyInstaller --noconfirm --clean --onedir --windowed \
   --name DividendLedger \
-  --icon "assets/app.icns" \
+  --icon "$ROOT/assets/app.icns" \
   --osx-bundle-identifier "com.ayang818.dividendledger" \
-  --add-data "static:static" \
-  --add-data "assets:assets" \
-  --paths "." \
+  --add-data "$ROOT/static:static" \
+  --add-data "$ROOT/assets:assets" \
+  --paths "$ROOT" \
   --hidden-import ocr_holdings --hidden-import market --hidden-import server --hidden-import bottle \
   --hidden-import webview.platforms.cocoa \
   --collect-all rapidocr_onnxruntime \
   --exclude-module tkinter --exclude-module matplotlib --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide6 \
   --exclude-module webview.platforms.edgechromium --exclude-module webview.platforms.winforms \
   --exclude-module webview.platforms.gtk --exclude-module webview.platforms.cef \
-  --specpath "build" --workpath "build/work" --distpath "dist" \
-  desktop.py
+  --specpath "$ROOT/build" --workpath "$ROOT/build/work" --distpath "$ROOT/dist" \
+  "$ROOT/desktop.py"
 
 if [ ! -d "$APP_BUNDLE" ]; then
   echo "未找到打包产物 $APP_BUNDLE" >&2
