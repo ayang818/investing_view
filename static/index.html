@@ -25,6 +25,7 @@
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5m0-8.7v.1"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 2.9 7.6 7 9.5 4.1-1.9 7-5.2 7-9.5V6l-7-3Z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
     <symbol id="i-percent" viewBox="0 0 24 24"><path d="m19 5-14 14M7.2 5.5a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Zm9.6 9.6a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4Z"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5V8m0 0H6.5A2.5 2.5 0 0 0 4 10.5v6A2.5 2.5 0 0 0 6.5 19h12a1.5 1.5 0 0 0 1.5-1.5V10a2 2 0 0 0-2-2M16 14h.01"/></symbol>
   </svg>
 
   <header class="topbar">
@@ -49,6 +50,7 @@
   </header>
 
   <main class="page">
+    <div id="walletBar" class="wallet-bar" hidden></div>
     <section id="emptyView">
       <div class="hero">
         <div class="hero-copy">
@@ -57,6 +59,7 @@
           <p class="hero-lead">上传一张券商持仓截图，或手动输入股票与股数。自动匹配 A 股、港股最新行情与近 12 个月分红方案，把税前、红利税和税后年度股息一次算清。</p>
           <div class="hero-chips">
             <span class="chip">A 股 + 港股</span>
+            <span class="chip">多账户管理</span>
             <span class="chip">截图识别</span>
             <span class="chip">税后估算</span>
             <span class="chip">本地保存</span>
@@ -80,6 +83,8 @@
           </div>
         </div>
       </div>
+
+      <div class="empty-wallet-hint" id="emptyWalletHint" hidden></div>
 
       <div class="intake-grid">
         <article class="card intake-card upload-card">
