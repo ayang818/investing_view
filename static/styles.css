@@ -440,6 +440,8 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
 .stock-name { font-size: 14.5px; font-weight: 700; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
 .stock-sub { margin-top: 2px; font-size: 11.5px; color: var(--muted); font-family: var(--font-num); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stock-sub .fund-tag { height: 16px; margin-left: 4px; padding: 0 5px; font-size: 9.5px; vertical-align: 1px; }
+.stock-fee { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+.fee-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 5px; font-family: var(--font-num); font-size: 10px; font-weight: 700; letter-spacing: .01em; color: var(--green-2); background: var(--green-soft); border: 1px solid rgba(46, 109, 87, .14); white-space: nowrap; }
 .cell-label { display: none; }
 .cost-edit { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
 .cost-cur { font-size: 11px; color: var(--muted); }

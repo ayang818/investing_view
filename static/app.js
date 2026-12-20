@@ -785,7 +785,12 @@ function buildWalletOverviewHtml(ctx) {
 function buildHoldingRow(r) {
   const cur = r.currency;
   const avatar = `<span class="stock-avatar${r.hk ? ' hk' : ''}" aria-hidden="true">${esc((r.name || r.code).replace(/^\*?ST/, '').slice(0, 1) || '股')}</span>`;
-  const nameHtml = `<div class="stock-meta"><div class="stock-name-line"><span class="stock-name" title="${esc(r.name)}">${esc(r.name)}</span></div><div class="stock-sub">${esc(r.code)} · ${esc(MARKET_LABEL[r.market] || r.market)}${r.isFund ? `<span class="fund-tag">${esc(r.fundType || 'ETF')}</span>` : ''}</div></div>`;
+  const hasFee = r.feeRate != null;
+  const feeSourceText = r.hasManualFee ? '手动填写' : (feeBreakdownText(r.feeDetail) ? `自动：${feeBreakdownText(r.feeDetail)}` : '自动获取');
+  const feeTag = r.isFund && hasFee
+    ? `<div class="stock-fee"><span class="fee-tag" title="${esc(`持有年化费率 ${r.feeRate.toFixed(2)}%（${feeSourceText}）`)}">持有费率 ${r.feeRate.toFixed(2)}%/年</span></div>`
+    : '';
+  const nameHtml = `<div class="stock-meta"><div class="stock-name-line"><span class="stock-name" title="${esc(r.name)}">${esc(r.name)}</span></div><div class="stock-sub">${esc(r.code)} · ${esc(MARKET_LABEL[r.market] || r.market)}${r.isFund ? `<span class="fund-tag">${esc(r.fundType || 'ETF')}</span>` : ''}</div>${feeTag}</div>`;
 
   if (r.status === 'error') {
     return `<div class="ht-row row-error" data-code="${r.code}" data-wallet="${esc(r.walletId)}" style="grid-template-columns:minmax(0,1fr) auto">
@@ -819,7 +824,6 @@ function buildHoldingRow(r) {
     : `<div class="val-main">${esc(r.mvNative != null ? fmtMarketValue(r.mvNative, cur) : '—')}</div>`;
   const dpsStr = r.dps > 0 ? fmtDps(r.dps, cur) : '—';
   const dpsSub = r.dps > 0 ? `近 12 个月 · ${r.data.ttmEvents.length} 次` : '近 12 个月无分红';
-  const hasFee = r.feeRate != null;
   const yieldStr = r.dps > 0 && r.netYield != null ? `${r.netYield.toFixed(2)}%` : '—';
   const feeYieldText = r.netAfterFeeYield == null ? '—' : `${r.netAfterFeeYield.toFixed(2)}%`;
   const yieldSub = hasFee && r.dps > 0 ? `扣费后 ${feeYieldText}` : '税后股息率';
