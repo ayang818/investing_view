@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -26,6 +27,8 @@ IS_MACOS = sys.platform == "darwin"
 _LOG_STREAM = None
 _MUTEX_HANDLE = None
 _LOCK_FILE = None
+_START_MONO = time.monotonic()
+_STARTUP_RETRY_SECONDS = 10.0
 
 
 def _log(message: str) -> None:
@@ -89,6 +92,24 @@ def _setup_logging() -> None:
             sys.stderr = sink
     _log("=" * 56)
     _log(f"启动 {APP_NAME} | frozen={getattr(sys, 'frozen', False)} | python={sys.version.split()[0]}")
+    _log_pywebview_errors()
+
+
+def _log_pywebview_errors() -> None:
+    """把 pywebview 内部错误（如 WebView2 初始化失败）写入 app.log，便于排查白屏。"""
+    if _LOG_STREAM is None:
+        return
+    logger = logging.getLogger("pywebview")
+    for handler in logger.handlers:
+        if getattr(handler, "_dividend_log_handler", False):
+            return
+    handler = logging.StreamHandler(_LOG_STREAM)
+    handler._dividend_log_handler = True  # type: ignore[attr-defined]
+    handler.setFormatter(logging.Formatter("[%(asctime)s] [pywebview] %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    handler.setLevel(logging.WARNING)
+    logger.addHandler(handler)
+    if logger.level == logging.NOTSET or logger.level > logging.WARNING:
+        logger.setLevel(logging.WARNING)
 
 
 def _message_box(text: str, error: bool = False) -> None:
@@ -274,7 +295,6 @@ def _prepare_backend(cli_port: int | None = None):
             daemon=True,
         )
         thread.start()
-        threading.Thread(target=_warm_up_safely, args=(server_module,), name="dividend-warmup", daemon=True).start()
         _save_port(port)
         _log(f"本地服务已启动: http://127.0.0.1:{port}")
         return port, httpd, thread
@@ -342,6 +362,54 @@ def _window_bounds() -> tuple[int, int, int, int]:
     return 1280, 800, 80, 40
 
 
+def _attach_startup_hooks(window, url: str) -> None:
+    """窗口在页面就绪后再显示，避免启动时先看到白屏；记录耗时，加载异常时重试导航并兜底显示窗口。"""
+    loaded = threading.Event()
+    warmup_started = threading.Event()
+    shown_window = threading.Event()
+
+    def show_window() -> None:
+        if shown_window.is_set():
+            return
+        shown_window.set()
+        try:
+            window.show()
+        except Exception as exc:  # noqa: BLE001
+            _log(f"显示窗口失败: {exc}")
+
+    def start_warmup() -> None:
+        if warmup_started.is_set():
+            return
+        warmup_started.set()
+        server_module = sys.modules.get("server")
+        if server_module is not None:
+            threading.Thread(target=_warm_up_safely, args=(server_module,), name="dividend-warmup", daemon=True).start()
+
+    def on_loaded() -> None:
+        if loaded.is_set():
+            return
+        loaded.set()
+        _log(f"页面加载完成，耗时 {time.monotonic() - _START_MONO:.2f}s，显示窗口")
+        show_window()
+        start_warmup()
+
+    def watchdog() -> None:
+        if loaded.wait(_STARTUP_RETRY_SECONDS):
+            return
+        _log(f"页面 {_STARTUP_RETRY_SECONDS:.0f}s 内未加载完成，先显示窗口并尝试重新载入")
+        show_window()
+        try:
+            window.load_url(url)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"重新载入失败: {exc}")
+            return
+        if not loaded.wait(_STARTUP_RETRY_SECONDS):
+            _log("重新载入后页面仍未加载完成")
+
+    window.events.loaded += on_loaded
+    threading.Thread(target=watchdog, name="dividend-startup-watchdog", daemon=True).start()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="股息簿桌面版")
     parser.add_argument("--port", type=int, default=None, help="指定本地服务端口（默认 8000）")
@@ -379,8 +447,8 @@ def main(argv: list[str] | None = None) -> int:
         storage_path = os.path.join(_data_dir(), "webview")
         os.makedirs(storage_path, exist_ok=True)
         width, height, x, y = _window_bounds()
-        _log(f"打开应用窗口 {width}x{height} -> {url}")
-        webview.create_window(
+        _log(f"打开应用窗口 {width}x{height} -> {url}，耗时 {time.monotonic() - _START_MONO:.2f}s")
+        window = webview.create_window(
             WINDOW_TITLE,
             url,
             width=width,
@@ -392,7 +460,9 @@ def main(argv: list[str] | None = None) -> int:
             text_select=True,
             zoomable=True,
             confirm_close=False,
+            hidden=True,
         )
+        _attach_startup_hooks(window, url)
         if IS_WINDOWS:
             gui = "edgechromium"
         elif IS_MACOS:

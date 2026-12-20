@@ -36,6 +36,7 @@ class QuietHTTPServer(ThreadingHTTPServer):
     """浏览器提前断开连接时不打印无意义的堆栈。"""
 
     daemon_threads = True
+    request_queue_size = 128  # 首屏会并发打开多条连接（静态资源 + 多个接口），默认 5 容易排队
 
     def handle_error(self, request, client_address):
         exc = sys.exc_info()[1]

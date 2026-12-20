@@ -79,6 +79,8 @@ _FX_FALLBACK = {"HKDCNY": 0.9, "USDCNY": 7.1}
 _FX_PAIRS = {"HKDCNY": "133.HKDCNH", "USDCNY": "133.USDCNH"}
 
 _cache_lock = threading.Lock()
+_universe_fetch_lock = threading.Lock()
+_fx_fetch_lock = threading.Lock()
 _universe_cache = {"ts": 0.0, "data": None}
 _quote_cache: dict[str, tuple[float, dict]] = {}
 _dividend_cache: dict[str, tuple[float, list]] = {}
@@ -534,43 +536,49 @@ def get_universe(force: bool = False) -> list[dict]:
     with _cache_lock:
         if not force and _universe_cache["data"] is not None and now - _universe_cache["ts"] < _UNIVERSE_TTL:
             return _universe_cache["data"]
-    disk_ts, disk_a, disk_hk = _load_universe_disk()
-    disk_a_stocks = [row for row in (disk_a or []) if not row.get("isFund")]
-    disk_etfs = [row for row in (disk_a or []) if row.get("isFund")]
-    disk_combined = ((disk_a or []) + (disk_hk or [])) or None
-    disk_complete = bool(disk_a_stocks) and bool(disk_etfs) and bool(disk_hk)
-    if not force and disk_complete and now - disk_ts < _UNIVERSE_TTL:
-        _remember_etfs(disk_combined)
+    # 并发请求（首屏的 /api/universe、各只持仓的 /api/stock、后台预热）只允许一个线程真正抓取，其余线程等待并复用结果
+    with _universe_fetch_lock:
+        now = time.time()
         with _cache_lock:
-            _universe_cache["data"] = disk_combined
-            _universe_cache["ts"] = disk_ts
-        return disk_combined
-    try:
-        data = fetch_universe()
-        has_a = any(row.get("market") != "HK" and not row.get("isFund") for row in data)
-        has_etf = any(row.get("isFund") for row in data)
-        has_hk = any(row.get("market") == "HK" for row in data)
-        if not has_a and disk_a_stocks:
-            data = list(disk_a_stocks) + list(data)
-        if not has_etf and disk_etfs:
-            data = list(data) + list(disk_etfs)
-        if not has_hk and disk_hk:
-            data = list(data) + list(disk_hk)
-    except Exception:
-        stale = _universe_cache.get("data") or disk_combined
-        if stale:
-            _remember_etfs(stale)
+            if not force and _universe_cache["data"] is not None and now - _universe_cache["ts"] < _UNIVERSE_TTL:
+                return _universe_cache["data"]
+        disk_ts, disk_a, disk_hk = _load_universe_disk()
+        disk_a_stocks = [row for row in (disk_a or []) if not row.get("isFund")]
+        disk_etfs = [row for row in (disk_a or []) if row.get("isFund")]
+        disk_combined = ((disk_a or []) + (disk_hk or [])) or None
+        disk_complete = bool(disk_a_stocks) and bool(disk_etfs) and bool(disk_hk)
+        if not force and disk_complete and now - disk_ts < _UNIVERSE_TTL:
+            _remember_etfs(disk_combined)
             with _cache_lock:
-                _universe_cache["data"] = stale
-                _universe_cache["ts"] = now
-            return stale
-        raise
-    _remember_etfs(data)
-    with _cache_lock:
-        _universe_cache["data"] = data
-        _universe_cache["ts"] = time.time()
-    _save_universe_disk(data)
-    return data
+                _universe_cache["data"] = disk_combined
+                _universe_cache["ts"] = disk_ts
+            return disk_combined
+        try:
+            data = fetch_universe()
+            has_a = any(row.get("market") != "HK" and not row.get("isFund") for row in data)
+            has_etf = any(row.get("isFund") for row in data)
+            has_hk = any(row.get("market") == "HK" for row in data)
+            if not has_a and disk_a_stocks:
+                data = list(disk_a_stocks) + list(data)
+            if not has_etf and disk_etfs:
+                data = list(data) + list(disk_etfs)
+            if not has_hk and disk_hk:
+                data = list(data) + list(disk_hk)
+        except Exception:
+            stale = _universe_cache.get("data") or disk_combined
+            if stale:
+                _remember_etfs(stale)
+                with _cache_lock:
+                    _universe_cache["data"] = stale
+                    _universe_cache["ts"] = now
+                return stale
+            raise
+        _remember_etfs(data)
+        with _cache_lock:
+            _universe_cache["data"] = data
+            _universe_cache["ts"] = time.time()
+        _save_universe_disk(data)
+        return data
 
 
 def universe_loaded() -> bool:
@@ -790,41 +798,47 @@ def get_fx_rates(refresh: bool = False) -> dict:
         cached = _fx_cache.get("data")
         if not refresh and cached and now - _fx_cache["ts"] < _FX_TTL and not cached.get("fallback"):
             return cached
-    rates: dict[str, float] = {}
-    updated: str | None = None
-    for fetcher in (_fetch_fx_sina, _fetch_fx_em_rates):
-        try:
-            got, ts = fetcher()
-        except Exception:  # noqa: BLE001
-            continue
-        for key, value in got.items():
-            rates.setdefault(key, value)
-        updated = updated or ts
-        if "HKDCNY" in rates and "USDCNY" in rates:
-            break
-    if "HKDCNY" in rates and not (0.5 < rates["HKDCNY"] < 1.3):
-        rates.pop("HKDCNY")
-    if "USDCNY" in rates and not (5.0 < rates["USDCNY"] < 9.5):
-        rates.pop("USDCNY")
-    if "HKDCNY" in rates and "USDCNY" in rates:
-        data = {
-            "HKDCNY": rates["HKDCNY"],
-            "USDCNY": rates["USDCNY"],
-            "updatedAt": updated,
-            "fallback": False,
-        }
+    with _fx_fetch_lock:
+        now = time.time()
         with _cache_lock:
-            _fx_cache["ts"] = time.time()
-            _fx_cache["data"] = data
-        return data
-    if cached and not cached.get("fallback"):
-        return cached
-    return {
-        "HKDCNY": rates.get("HKDCNY", _FX_FALLBACK["HKDCNY"]),
-        "USDCNY": rates.get("USDCNY", _FX_FALLBACK["USDCNY"]),
-        "updatedAt": updated,
-        "fallback": True,
-    }
+            cached = _fx_cache.get("data")
+            if not refresh and cached and now - _fx_cache["ts"] < _FX_TTL and not cached.get("fallback"):
+                return cached
+        rates: dict[str, float] = {}
+        updated: str | None = None
+        for fetcher in (_fetch_fx_sina, _fetch_fx_em_rates):
+            try:
+                got, ts = fetcher()
+            except Exception:  # noqa: BLE001
+                continue
+            for key, value in got.items():
+                rates.setdefault(key, value)
+            updated = updated or ts
+            if "HKDCNY" in rates and "USDCNY" in rates:
+                break
+        if "HKDCNY" in rates and not (0.5 < rates["HKDCNY"] < 1.3):
+            rates.pop("HKDCNY")
+        if "USDCNY" in rates and not (5.0 < rates["USDCNY"] < 9.5):
+            rates.pop("USDCNY")
+        if "HKDCNY" in rates and "USDCNY" in rates:
+            data = {
+                "HKDCNY": rates["HKDCNY"],
+                "USDCNY": rates["USDCNY"],
+                "updatedAt": updated,
+                "fallback": False,
+            }
+            with _cache_lock:
+                _fx_cache["ts"] = time.time()
+                _fx_cache["data"] = data
+            return data
+        if cached and not cached.get("fallback"):
+            return cached
+        return {
+            "HKDCNY": rates.get("HKDCNY", _FX_FALLBACK["HKDCNY"]),
+            "USDCNY": rates.get("USDCNY", _FX_FALLBACK["USDCNY"]),
+            "updatedAt": updated,
+            "fallback": True,
+        }
 
 
 # ---------------------------------------------------------------------------
