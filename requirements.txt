@@ -1,0 +1,14 @@
+# 网页服务仅使用 Python 标准库；以下依赖用于截图识别与图片处理
+rapidocr_onnxruntime==1.2.3
+pyclipper
+shapely
+pyyaml
+six
+pillow
+numpy
+onnxruntime
+opencv-python
+
+# 桌面版（股息簿 App）：原生窗口与打包
+pywebview==6.2.1
+pyinstaller==6.22.3

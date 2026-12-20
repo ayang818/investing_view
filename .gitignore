@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# PyInstaller / 构建产物
+build/
+dist/
+*.spec
+
+# 本地工具缓存 / 截图临时文件
+.screenshots/
+.trae-html-share-packages/
+*.log
+*.tmp
+
+# 生成的图标预览
+assets/app-preview.png
+
+# IDE / 系统
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

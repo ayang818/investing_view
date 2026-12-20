@@ -1,0 +1,193 @@
+# 股息簿 · 开发交接与更新指南
+
+本文档面向后续接手开发的 Agent / 开发者。开始修改前请先读完本文件，重点是「更新 App 的标准流程」与「不要破坏用户数据」两节。
+
+## 1. 项目是什么
+
+「股息簿」是一个本地运行的 A 股 + 港股持仓年度股息计算器：
+
+- 录入方式：上传 / 拖拽 / 粘贴持仓截图（本地 OCR 识别，核对后导入）或手动搜索股票录入。
+- 计算口径：近 12 个月已实施现金分红（TTM）× 持股数，折算为人民币；默认扣除红利税（A 股 10%、港股通 20%，可在页面「税负假设」中切换），默认展示税后口径。
+- 展示：汇总卡片（税后年度股息、税前、预估红利税、综合税负、税后组合股息率、总市值、月均税后股息）、持仓明细（含单股市值、成本、TTM 每股分红、税后股息率、税后年度股息，可展开明细）、年度股息构成图、历年股息图。
+- 桌面 App：原生窗口（pywebview + Edge WebView2），自动启动本机 HTTP 服务，关闭窗口自动停止服务。
+
+## 2. 文件地图
+
+| 路径 | 作用 |
+| --- | --- |
+| `server.py` | Python 标准库 `ThreadingHTTPServer`；接口 `/api/meta`、`/api/universe`、`/api/stock?code=&refresh=1`、`POST /api/ocr`；托管 `static/` 静态文件。`QuietHTTPServer` 为去噪子类。`BASE_DIR` / `STATIC_DIR` 为全局变量，桌面版会重写。 |
+| `market.py` | 股票列表、行情、汇率、A/港股分红抓取与 TTM/年度股息计算、缓存。 |
+| `ocr_holdings.py` | RapidOCR 持仓截图识别：识别股票名称/代码/股数/成本，返回预览行。 |
+| `static/index.html` | 页面骨架：顶栏、空状态引导、示例按钮、页脚（含导出/导入备份）。 |
+| `static/app.js` | 全部前端逻辑：状态、本地存储、接口调用、组合计算、渲染、弹窗、OCR 预览编辑、备份导出/导入。无构建步骤。 |
+| `static/styles.css` | 全部样式与响应式断点（1279 / 960 / 800 / 520px）。 |
+| `static/sample-holdings.png`、`sample-holdings-hk.png` | A 股、港股示例持仓截图，用于 OCR 自测与空状态示例。 |
+| `desktop.py` | 桌面版入口：单实例、本地服务、pywebview 窗口、数据目录、日志、关闭清理。 |
+| `build_app.ps1` | 一键打包（PyInstaller onedir）并可 `-Install` 安装到本机 + 创建桌面/开始菜单快捷方式。 |
+| `packaging/make_icon.py` | 用 Pillow 生成 `assets/app.ico`、`assets/app-icon.png`、`assets/app-preview.png`。 |
+| `requirements.txt` | OCR + 桌面版运行/打包依赖。 |
+| `build/`、`dist/`、`__pycache__/` | 构建产物/缓存，不要手改，可由 `build_app.ps1` 重新生成。 |
+
+## 3. 运行方式
+
+```powershell
+# 安装依赖（已有环境可跳过）
+python -m pip install -r requirements.txt
+
+# 浏览器开发模式（默认 http://127.0.0.1:8000）
+python server.py
+
+# 桌面版开发模式（直接弹出原生窗口；支持 --port / --debug）
+python desktop.py
+```
+
+## 4. 用户数据在哪里（非常重要）
+
+### 桌面版
+- 数据目录：`%LOCALAPPDATA%\DividendLedger\`
+  - `webview\EBWebView\`：App 的 WebView2 本地存储（**持仓、税率、股票列表缓存都在这里**）。
+  - `cache\`：后端行情/股票列表缓存（桌面版通过环境变量 `DIVIDEND_CACHE_DIR` 指向这里；浏览器开发模式默认在 `%TEMP%\stock_dividend_cache`）。
+  - `logs\app.log`：桌面版日志，排查启动失败先看这里。
+  - `settings.json`：App 记住的本地端口（默认 `8000`）。
+- 安装目录：`%LOCALAPPDATA%\Programs\DividendLedger\`（`DividendLedger.exe` + 依赖，约 232 MB）。
+- 快捷方式：桌面 `股息簿.lnk`、开始菜单 `股息簿.lnk`，指向安装目录的 exe。
+
+### 浏览器开发模式
+数据在该浏览器访问 `http://127.0.0.1:8000` 的 localStorage 里，与桌面版独立。两边可通过页脚「导出持仓备份 / 导入备份」迁移（JSON：`{app, version, exportedAt, holdings, tax}`）。
+
+### localStorage 键名与结构（`static/app.js` 顶部）
+- `dividend_holdings_v1`：`[{ code: "600519" | "00700", shares: 100, cost: 1420 | null }, ...]`
+- `dividend_tax_v1`：`{ a: 0.10, hk: 0.20 }`（小数；A 股可选 0 / 0.10 / 0.20；港股可选 0 / 0.20）
+- `dividend_universe_v2`：股票列表缓存（带日期，当天有效）
+
+### 更新 App 时的数据安全规则
+1. **不要删除或清空 `%LOCALAPPDATA%\DividendLedger\webview`**；重装/更新只覆盖 `Programs\DividendLedger`，用户数据会自动保留。
+2. **不要随意修改默认端口 `8000` 或改变访问 origin**（`http://127.0.0.1:8000`）。localStorage 按 origin 隔离，换端口会导致旧持仓「消失」。如确需迁移，必须在前端加导入/兼容逻辑。
+3. 修改 localStorage 键名/数据结构时，必须写兼容读取或迁移逻辑；不要直接丢弃旧数据。
+4. `desktop.py` 启动时若发现 `8000–8019` 端口上有 `Server: DividendDesk/` 开头的本程序服务，会直接复用该端口；这套复用逻辑依赖 `/api/meta` 的 `Server` 头与返回结构，不要随意改动。
+5. 备份导出/导入功能不要删；这是用户数据迁移和防丢的唯一内置通道。
+
+## 5. 更新并重新安装 App 的标准流程
+
+> 修改代码后必须重新打包安装，桌面快捷方式启动的才是新版本。
+
+1. **关闭正在运行的「股息簿」窗口**（任务栏/窗口右上角关闭即可；关闭后本地服务会自动停止）。不要留着旧进程，否则安装目录的 exe/依赖可能被占用导致复制失败。
+2. 开发阶段可先用 `python server.py` 或 `python desktop.py` 验证功能。
+3. 重新打包并安装（在项目根目录执行）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
+```
+
+- 只打包不安装：去掉 `-Install`，产物在 `dist\DividendLedger\`。
+- 脚本会：PyInstaller 打包 → `robocopy /MIR` 覆盖 `%LOCALAPPDATA%\Programs\DividendLedger` → 重建桌面和开始菜单快捷方式「股息簿」。
+- 用户数据目录 `%LOCALAPPDATA%\DividendLedger` 不受影响。
+
+4. 从桌面快捷方式启动，做一次回归检查：空状态、加载示例、添加持仓、切换税率、展开明细、OCR 示例图、导出/导入备份、关闭窗口后服务停止（端口释放）。
+
+### 修改类型对应的注意事项
+- **改前端（`static/` 下已有文件）**：直接改，重新打包即可；无需构建工具。
+- **新增静态文件**：必须放在 `static/` 内，`build_app.ps1` 已用 `--add-data` 整目录打包。
+- **新增 Python 模块**：若未被自动分析到，需在 `build_app.ps1` 的 PyInstaller 命令里加 `--hidden-import`；新数据文件加 `--add-data`；新依赖同时加到 `requirements.txt`，并先在当前 Python 环境安装。
+- **改了 `assets/app.ico` 的生成方式**：运行 `python packaging\make_icon.py` 重新生成，再打包。
+- **改 `desktop.py` / pywebview 配置**：保持 `private_mode=False`、`storage_path=%LOCALAPPDATA%\DividendLedger\webview`（否则 localStorage 不持久化）；导出能弹「另存为」依赖 `webview.settings["ALLOW_DOWNLOADS"] = True` 和 pywebview 自带的 `DownloadStarting` 处理。
+- **`build_app.ps1` 含中文**：PowerShell 5 读取无 BOM 的 UTF-8 脚本会乱码报错。当前文件已带 UTF-8 BOM；如重写请保留 BOM，或用 `-Encoding UTF8` 重写后加 BOM。
+
+## 6. 关键实现与易踩坑点
+
+### 数据源（`market.py`）
+- A 股列表：新浪 `Market_Center.getHQNodeData`（node=hs_a，并行分页），东方财富为备；港股列表：新浪 `HK_StockService.getHKStockList` 取代码 + `hq.sinajs.cn` 批量取中文简称（过滤 `code < 10000` 且非 `04` 开头）。
+- 行情：新浪 `hq.sinajs.cn` 为主，东方财富 `push2.eastmoney.com/api/qt/stock/get` 为备（A 股 secid 前缀 `1.`/`0.`，港股 `116.`+5 位代码）。
+- 汇率：新浪 `fx_shkdcnh` / `fx_susdcnh` 为主，东方财富 `133.HKDCNH` / `133.USDCNH` 为备，静态兜底 0.9 / 7.1。
+- A 股分红：东方财富 `RPT_SHAREBONUS_DET`，`PRETAX_BONUS_RMB` 是每 10 股税前派现，`dps = /10`；按 `EX_DIVIDEND_DATE` 近 365 天计算 TTM。
+- 港股分红：东方财富 `RPT_HKF10_MAIN_DIVBASIC`（`(SECURITY_CODE="00700")(IS_BFP="0")`），从 `PLAN_EXPLAIN` 解析每股现金股息。
+  - 必须排除实物分派（如腾讯曾每 10 股派 1 股美团，不能把「相当于 18.13 港元」当成现金股息）；
+  - 支持「每股派人民币 X 元（相当于港币 Y 元）」、美元/港元双币种、人民币/美元按汇率折算；
+  - 无分红记录时接口可能返回 `success:false`，要返回空列表，不能报错。
+- 缓存：`market.py` 内存 + 磁盘缓存（`DIVIDEND_CACHE_DIR`，默认 `%TEMP%\stock_dividend_cache`）；`refresh=1` 绕过缓存。A/H 列表独立失败时可合并旧缓存。
+- 股票代码：A 股 6 位数字；港股 5 位数字（`normalize_code` 支持 `00700.HK`、`hk00700`、不足 5 位补零）。同名 A/H 股（招商银行、中国神华、中国移动、中国平安等）由前端/OCR 根据截图中的 `HK$`/港股字样提示确认市场。
+- 前端搜索排序曾修过「搜 `00700` 先出 A 股 `000700`」：精确匹配必须排在补零匹配之前，改 `searchUniverse` 时注意保持。
+
+### 截图 OCR（`ocr_holdings.py`）
+- RapidOCR（`rapidocr_onnxruntime==1.2.3`）本地推理，首次加载约 2–5 秒；`server._warm_up()` 会预热。
+- `recognize_holdings(image_bytes)` 返回 `{rows, raw_text, lines_count, image, elapsedMs}`；每行包含股票代码/名称/股数/成本/置信度/是否需复核等信息，前端在导入前弹窗供用户修改/删除/切换市场。
+- 两张示例图自测：
+  - `static/sample-holdings.png`：贵州茅台 600519(100@1420)、招商银行 600036(2000@35.2)、长江电力 600900(2000@24.8)、中国神华 601088(1000@36.5)、格力电器 000651(600@33.8)；
+  - `static/sample-holdings-hk.png`：腾讯控股 00700(200@310.5)、汇丰控股 00005(400@105.2)、中国移动 00941(400@72.3)、美团-W 03690(200@80.1)、阿里巴巴-W 09988(100@76.2)。
+- 识别依赖截图版式；改动解析逻辑后务必用这两张图及真实截图回归。
+
+### 前端（`static/app.js`）
+- 计算全在前端：`calcPortfolio()` 产出 `rows / totals / yearTotals / composition`；行数据含 `grossCny、taxCny、netCny、mvNative、mvCny、netYield、grossYield、costYieldNet、annualMap` 等。
+- 主口径为税后人民币：汇总、构成图、历年图、明细合计全部用税后；表格内单只股票金额用本币（¥ / HK$），港股同时给折合人民币。
+- 「持仓市值」列：`fmtMarketValue(value, currency)` 在 ≥1 万时显示「x.xx 万」，否则精确到分；港股副行显示人民币折算；展开明细显示精确本币金额与人民币折算。
+- 表格为 8 列（股票 / 持股数 / 现价·成本 / 持仓市值 / 近12月每股分红 / 税后股息率 / 年度股息（税后）/ 操作），桌面端列宽按 800px 内容宽度调过，调整列或文案时注意 1280px 宽度下不能溢出；≤800px 自动切换为卡片布局。
+- 表格内持股数、成本价均可直接编辑（`data-field="shares"` / `data-field="cost"`，`handleChange` 处理）；成本输入框不要削弱虚线可编辑提示。
+- OCR 预览的股票下拉通过全局 `input`/`focusin`/`mousedown`/`keydown` 委托处理，改选择器时注意 `closeOcrMenus()` 在点击外部时关闭。
+- 导出/导入：`exportData()` 用 Blob + `<a download>`；桌面版由 pywebview 弹「另存为」保存。`handleImportFile()` 读取 JSON，校验/规范化代码、去重，替换当前持仓与税率（不弹 `confirm`，通过 toast 提示结果）。
+
+### 桌面壳（`desktop.py`）
+- 仅 Windows；依赖 Edge WebView2 Runtime（Win10/11 通常自带）。
+- 单实例：命名互斥体 `Local\DividendLedger.SingleInstance`；重复启动会尝试聚焦已打开窗口（按窗口标题 `股息簿`）。
+- 启动顺序：日志 → 数据目录/缓存 → 单实例检查 → 选端口/启服务 → 后台 `_warm_up()` → 创建窗口 → `webview.start(...)` 阻塞 → 窗口关闭后 `shutdown()` 服务并退出。
+- 窗口尺寸取工作区 92%、上限 1480×940，并居中（按逻辑像素，避免超出屏幕）。
+- 出错时会写入 `%LOCALAPPDATA%\DividendLedger\logs\app.log`，并尝试弹系统错误框。
+
+## 7. 排查清单
+
+- **App 打不开/白屏**：先看 `%LOCALAPPDATA%\DividendLedger\logs\app.log`；确认 `python desktop.py` 能启动；确认 WebView2 Runtime 存在；`dist\DividendLedger\_internal\static\index.html` 存在。
+- **OCR 报 503/超时**：确认 `rapidocr_onnxruntime` 模型已打包（`--collect-all rapidocr_onnxruntime`）；首次请求慢属正常。
+- **某股票提示取不到数据**：可能是公开接口限流；页面有「刷新」按钮（`refresh=1`），后端新浪失败会切东方财富；`999999` 这类不存在的代码返回 404 正常。
+- **导出没反应**：确认 `desktop.py` 里已设置 `webview.settings["ALLOW_DOWNLOADS"] = True` 且重新打包；打包版会弹系统另存为窗口（可能在任务栏闪烁）。
+- **打包失败**：检查 `build_app.ps1` 是否被以无 BOM 的 UTF-8 覆盖；检查是否有旧 `DividendLedger.exe` 占用安装目录；必要时删除 `build\` 重跑。
+- **更新后持仓不见了**：检查是否改了端口、清空了 `%LOCALAPPDATA%\DividendLedger\webview`、或换了 Windows 用户；数据仍在本机对应目录中，可让用户用之前的备份 JSON 导入。
+
+## 8. 交接给下一个 Agent 的建议
+
+1. 交接时把整个项目目录（至少 `server.py`、`market.py`、`ocr_holdings.py`、`desktop.py`、`build_app.ps1`、`requirements.txt`、`static\`、`assets\`、`packaging\`、`agent.md`）一起交给对方；`build\`、`dist\` 可不交，由脚本重建。
+2. 项目已初始化 Git，主分支 `main`，远程仓库 `origin` = `git@github.com:ayang818/investing_view.git`（私有仓库）。`.gitignore` 已排除 `build/`、`dist/`、`__pycache__/`、`.screenshots/` 等；**不要提交**用户数据、安装包产物或本机路径。每次改动前先 `git status`，改完按「上传与发版」流程提交、打标签、推送。
+3. 给下一个 Agent 的指令可直接写成：
+
+> 请先阅读项目根目录的 `agent.md`，了解股息簿的架构、用户数据位置与打包流程。本次需求是：<具体需求>。开发时先用 `python server.py`（或 `python desktop.py`）验证；完成后关闭正在运行的股息簿，运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install` 重新打包安装，并确认桌面快捷方式「股息簿」可正常打开、原有用户数据未被清空。
+
+4. 每次发版前建议跑一遍：`python -m py_compile market.py ocr_holdings.py server.py desktop.py`、`node --check static\app.js`，并用两张示例截图做 OCR 与导入回归。
+
+## 9. GitHub 仓库、上传与发版（Agent 操作规范）
+
+- 仓库：<https://github.com/ayang818/investing_view>（私有）。
+- 主分支：`main`；远程：`origin`（`git@github.com:ayang818/investing_view.git`）。
+- 版本号规则：`v主版本.次版本.修订号`，首个正式版为 `v1.0.0`。
+- 发布产物（不要提交到 Git，只作为 Release 资产上传）：
+  - `dist\release\DividendLedger-Setup-<version>.exe`（Inno Setup 独立安装程序，按用户安装，无需管理员权限，无需预装 Python）。
+- 安装程序源码：`installer\DividendLedger.iss`；编译脚本：`build_installer.ps1 -Version 1.0.0`。
+- 安装程序默认安装到 `%LOCALAPPDATA%\Programs\DividendLedger`（与 `build_app.ps1 -Install` 一致），因此覆盖升级不会丢用户数据；卸载默认保留 `%LOCALAPPDATA%\DividendLedger` 下的用户数据。
+
+### 发版步骤（每次更新 App）
+1. 关闭正在运行的「股息簿」窗口（`Get-Process DividendLedger` 确认退出）。
+2. 运行语法检查与回归（见上一节第 4 条）。
+3. 更新 `installer\DividendLedger.iss` 里的 `AppVersion`（或通过 `-Version` 参数传入）以及 README / `agent.md` 中必要说明。
+4. 重新构建独立安装程序：
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\build_installer.ps1 -Version 1.0.0
+   ```
+   （`build_app.ps1` 会先打 `dist\DividendLedger`；`build_installer.ps1` 调用 Inno Setup 的 `ISCC.exe` 生成 `dist\release\DividendLedger-Setup-1.0.0.exe`。Inno Setup 未安装时：`winget install --id JRSoftware.InnoSetup -e --scope user`。）
+5. 提交并推送源码，打标签并推送标签：
+   ```powershell
+   git add -A
+   git commit -m "release: v1.0.0"
+   git tag -a v1.0.0 -m "股息簿 v1.0.0"
+   git push origin main
+   git push origin v1.0.0
+   ```
+6. 创建 GitHub Release 并上传 `dist\release\DividendLedger-Setup-1.0.0.exe`：
+   - 有 `gh` CLI 且已登录：`gh release create v1.0.0 "dist\release\DividendLedger-Setup-1.0.0.exe" --title "股息簿 v1.0.0" --notes-file RELEASE_NOTES.md`
+   - 或用 GitHub REST API（需要 `GITHUB_TOKEN`，有 `repo` 权限）：
+     - `POST https://api.github.com/repos/ayang818/investing_view/releases`（`tag_name: v1.0.0`，`name`，`body`，`draft: false`，`prerelease: false`）
+     - 按返回的 `upload_url` 上传二进制资产（`Content-Type: application/octet-stream`，`?name=DividendLedger-Setup-1.0.0.exe`）。
+   - 或由仓库管理员在 GitHub 网页 Releases 中手动上传安装包并附上发布说明。
+7. 发版后从 Release 下载安装包，在干净 Windows 环境（或不同目录）验证：安装 → 启动 → 示例组合 → OCR → 关闭窗口后进程退出。
+
+### Git 访问方式（本机）
+- 本机使用专用 SSH key：`C:\Users\10042\.ssh\id_ed25519_investing_view`（公钥已添加到 GitHub 账号 `ayang818`）。
+- 本仓库的 `git config core.sshCommand` 已指向该 key；如在新机器/新 Agent 环境克隆，请使用有仓库写权限的 SSH key 或 PAT，不要把任何 token/key 写入仓库文件。
+- 只提交源码、文档、图标、安装脚本；**不要提交** `%LOCALAPPDATA%\DividendLedger` 下的用户数据、`build/`、`dist/`、截图临时文件或日志。
