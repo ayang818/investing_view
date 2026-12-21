@@ -1,4 +1,5 @@
-# 网页服务仅使用 Python 标准库；以下依赖用于截图识别与图片处理
+# 网页服务仅使用 Python 标准库（certifi 用于补齐 macOS 等环境的 HTTPS 根证书）
+certifi
 rapidocr_onnxruntime==1.2.3
 pyclipper
 shapely

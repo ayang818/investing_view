@@ -2286,7 +2286,7 @@ function buildUploadModalHtml() {
           </div>
         </div>
         <div class="modal-foot">
-          <span class="foot-note">识别服务在本机运行；若提示组件缺失，请先安装 requirements.txt 中的依赖。</span>
+          <span class="foot-note">识别在本机完成，截图不会上传；如多次失败可改为手动录入。</span>
           <div class="foot-actions"><button class="btn btn-ghost" type="button" data-action="close-modal">关闭</button></div>
         </div>
       </div>

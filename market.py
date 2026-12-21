@@ -8,6 +8,8 @@ import json
 import math
 import os
 import re
+import ssl
+import sys
 import tempfile
 import threading
 import time
@@ -79,6 +81,8 @@ _FX_FALLBACK = {"HKDCNY": 0.9, "USDCNY": 7.1}
 _FX_PAIRS = {"HKDCNY": "133.HKDCNH", "USDCNY": "133.USDCNH"}
 
 _cache_lock = threading.Lock()
+_ssl_context_lock = threading.Lock()
+_ssl_context_obj: ssl.SSLContext | None = None
 _universe_fetch_lock = threading.Lock()
 _fx_fetch_lock = threading.Lock()
 _universe_cache = {"ts": 0.0, "data": None}
@@ -111,6 +115,43 @@ def today_cn() -> date:
     return now_cn().date()
 
 
+def _build_ssl_context() -> ssl.SSLContext:
+    """构造带可信 CA 的 SSL 上下文（macOS 上 Python 默认可能没有可用根证书）。"""
+    ctx = ssl.create_default_context()
+    candidates: list[str] = []
+    try:
+        import certifi  # noqa: PLC0415 - 可选依赖，缺失时回退到系统证书
+
+        candidates.append(certifi.where())
+    except Exception:  # noqa: BLE001
+        pass
+    if getattr(sys, "frozen", False):
+        bundle_dir = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(sys.executable))
+        candidates.append(os.path.join(bundle_dir, "certifi", "cacert.pem"))
+    candidates += [
+        "/etc/ssl/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/usr/local/etc/openssl/cert.pem",
+        "/opt/homebrew/etc/openssl@3/cert.pem",
+    ]
+    for path in candidates:
+        try:
+            if path and os.path.isfile(path):
+                ctx.load_verify_locations(cafile=path)
+        except Exception:  # noqa: BLE001 - 单个证书文件无效时继续尝试其余来源
+            continue
+    return ctx
+
+
+def _ssl_context() -> ssl.SSLContext:
+    global _ssl_context_obj
+    if _ssl_context_obj is None:
+        with _ssl_context_lock:
+            if _ssl_context_obj is None:
+                _ssl_context_obj = _build_ssl_context()
+    return _ssl_context_obj
+
+
 def _http_json(hosts: list[str], path_query: str, timeout: float = 10.0, retries: int = 3):
     """请求东方财富接口，失败时轮换备用域名并退避重试。"""
     last_err: Exception | None = None
@@ -119,7 +160,7 @@ def _http_json(hosts: list[str], path_query: str, timeout: float = 10.0, retries
         url = f"https://{host}{path_query}"
         try:
             req = urllib.request.Request(url, headers=_HEADERS)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
                 raw = resp.read()
             return json.loads(raw.decode("utf-8", errors="replace"))
         except Exception as exc:  # noqa: BLE001 - 网络层统一重试
@@ -134,7 +175,7 @@ def _http_text(url: str, headers: dict, timeout: float = 12.0, retries: int = 2,
     for attempt in range(retries + 1):
         try:
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
                 return resp.read().decode(encoding, errors="replace")
         except Exception as exc:  # noqa: BLE001
             last_err = exc
@@ -419,7 +460,7 @@ def _hk_batch_names(codes: list[str]) -> dict[str, str]:
     for attempt in range(3):
         try:
             req = urllib.request.Request(url, headers=_SINA_HEADERS)
-            with urllib.request.urlopen(req, timeout=12) as resp:
+            with urllib.request.urlopen(req, timeout=12, context=_ssl_context()) as resp:
                 text = resp.read().decode("gb18030", errors="replace")
             break
         except Exception as exc:  # noqa: BLE001

@@ -15,6 +15,7 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed `
   --hidden-import ocr_holdings --hidden-import market --hidden-import server --hidden-import bottle `
   --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms `
   --collect-all rapidocr_onnxruntime `
+  --collect-data certifi `
   --exclude-module tkinter --exclude-module matplotlib --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide6 `
   --exclude-module webview.platforms.qt --exclude-module webview.platforms.gtk --exclude-module webview.platforms.cef --exclude-module webview.platforms.cocoa `
   --specpath "$root\build" --workpath "$root\build\work" --distpath "$root\dist" `

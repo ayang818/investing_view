@@ -34,6 +34,7 @@ echo "==> 使用 PyInstaller 打包 macOS 应用（${ARCH}）..."
   --hidden-import ocr_holdings --hidden-import market --hidden-import server --hidden-import bottle \
   --hidden-import webview.platforms.cocoa \
   --collect-all rapidocr_onnxruntime \
+  --collect-data certifi \
   --exclude-module tkinter --exclude-module matplotlib --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide6 \
   --exclude-module webview.platforms.edgechromium --exclude-module webview.platforms.winforms \
   --exclude-module webview.platforms.gtk --exclude-module webview.platforms.cef \

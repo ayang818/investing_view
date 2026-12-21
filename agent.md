@@ -136,6 +136,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_app.ps1 -Install
   - 支持「每股派人民币 X 元（相当于港币 Y 元）」、美元/港元双币种、人民币/美元按汇率折算；
   - 无分红记录时接口可能返回 `success:false`，要返回空列表，不能报错。
 - 缓存：`market.py` 内存 + 磁盘缓存（`DIVIDEND_CACHE_DIR`，默认 `%TEMP%\stock_dividend_cache`）；`refresh=1` 绕过缓存。A/H 列表独立失败时可合并旧缓存。
+- HTTPS 证书：`market._ssl_context()` 会依次加载 `certifi` 证书包、打包目录内 `cacert.pem` 与 macOS/Linux 系统证书（如 `/etc/ssl/cert.pem`），避免 macOS 打包版报 `CERTIFICATE_VERIFY_FAILED`；打包脚本需保留 `--collect-data certifi`。
 - 股票代码：A 股 6 位数字；港股 5 位数字（`normalize_code` 支持 `00700.HK`、`hk00700`、不足 5 位补零）。同名 A/H 股（招商银行、中国神华、中国移动、中国平安等）由前端/OCR 根据截图中的 `HK$`/港股字样提示确认市场。
 - 前端搜索排序曾修过「搜 `00700` 先出 A 股 `000700`」：精确匹配必须排在补零匹配之前，改 `searchUniverse` 时注意保持。
 

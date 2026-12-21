@@ -192,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(503, "安卓版暂不支持截图识别，请使用「手动添加」录入持仓。", "ocr_unavailable")
             raise ApiError(
                 503,
-                "截图识别组件未安装或加载失败，请运行 pip install -r requirements.txt 后重启；也可以先使用手动录入。",
+                "截图识别组件未能加载，请重新安装应用；也可以先使用手动录入。",
                 "ocr_unavailable",
             )
         payload = self._read_json()
